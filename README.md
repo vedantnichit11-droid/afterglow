@@ -10,7 +10,9 @@
 <img src="https://img.shields.io/badge/size-under%20250%20KB-ffc46b" alt="Under 250 KB">
 </p>
 
-<p align="center"><img src="docs/afterglow.png" alt="Three phones showing Afterglow: a filled box with the Stacked clock, a big album cover with the Elegant clock, and an outlined box with the Neon clock"></p>
+<p align="center"><img src="docs/afterglow.png" alt="Four screenshots of Afterglow: a teal filled box with the Stacked clock, two big album covers in red and purple with the Half words and Elegant clocks, and a blue outlined box with the Neon clock"></p>
+
+<p align="center"><sub>Real screenshots. Album covers belong to their artists and labels, who have no connection to this app.</sub></p>
 
 It works with music apps that show the usual Android media controls. There are no ads, no account and no tracking.
 
@@ -26,8 +28,6 @@ It works with music apps that show the usual Android media controls. There are n
 - **Quick button.** Turn Afterglow on and off next to Wi-Fi and the torch.
 
 <p align="center"><img src="docs/clocks.png" alt="The six clocks: Stacked, Elegant, Half words, Tower, Numerals and Neon"></p>
-
-<p align="center"><sub>Pictures drawn with the app's own fonts and colours. The songs and covers are made up.</sub></p>
 
 ## Install
 

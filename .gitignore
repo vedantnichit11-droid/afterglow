@@ -1,6 +1,7 @@
 # Built files
 /build/
 /share/
+*.zip
 
 # Keys and passwords
 *.keystore
