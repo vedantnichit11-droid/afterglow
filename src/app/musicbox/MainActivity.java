@@ -1,0 +1,761 @@
+package app.musicbox;
+
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.app.StatusBarManager;
+import android.content.ActivityNotFoundException;
+import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.content.res.ColorStateList;
+import android.graphics.drawable.ColorDrawable;
+import android.graphics.drawable.Drawable;
+import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.Icon;
+import android.graphics.drawable.LayerDrawable;
+import android.graphics.drawable.RippleDrawable;
+import android.net.Uri;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.provider.Settings;
+import android.service.quicksettings.TileService;
+import android.view.Gravity;
+import android.view.HapticFeedbackConstants;
+import android.view.View;
+import android.view.WindowInsetsController;
+import android.view.accessibility.AccessibilityNodeInfo;
+import android.widget.FrameLayout;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.SeekBar;
+import android.widget.Switch;
+import android.widget.TextView;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.function.IntConsumer;
+
+/** Settings, in Material 3 Expressive with the wallpaper's colours. */
+public class MainActivity extends Activity {
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private final Runnable follow = new Runnable() {
+        @Override public void run() {
+            hero.show(Song.of(MediaWatcher.current(MainActivity.this)));
+            handler.postDelayed(this, 1_000);
+        }
+    };
+
+    private Ui ui;
+    private HeroView hero;
+    private TextView status;
+    private View permissions, access, blocked, overlay;
+    private static final int LOOK = 0, CLOCK = 1, SETTINGS = 2;
+    private static final String[] TAB_NAMES = {"Look", "Clock", "Settings"};
+    private TextView[] styles, bars;
+    private LinearLayout[] faces;
+    private LinearLayout facePicker;
+    private M3Switch enabled;
+    private Tile quick, lyrics, messages;
+    private TextView[] tabs;
+    private LinearLayout[] pages;
+    private ScrollView scroll;
+    private int tab;
+    private TextView privacy;
+    private AlertDialog popup;
+
+    @Override protected void onCreate(Bundle state) {
+        super.onCreate(state);
+        ui = new Ui(this);
+        getWindow().setBackgroundDrawable(new ColorDrawable(ui.surface));
+
+        status = text("", 13, Fonts.REGULAR, ui.quiet);
+        hero = new HeroView(this, ui);
+        hero.setOnClickListener(v -> startActivity(new Intent(this, BoxActivity.class)
+                .putExtra(BoxActivity.EXTRA_PREVIEW, true)));
+
+        access = permission("Notification access", "To see the song and control the player", "Turn on",
+                () -> open(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_DETAIL_SETTINGS)
+                                .putExtra(Settings.EXTRA_NOTIFICATION_LISTENER_COMPONENT_NAME,
+                                        MediaWatcher.component(this).flattenToString()),
+                        new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)));
+        Uri app = Uri.parse("package:" + getPackageName());
+        // Android blocks notification access for apps that didn't come from a store until this is allowed.
+        blocked = permission("Is it blocked?", "Tap \u22ee at the top of App info, then Allow restricted settings", "App info",
+                () -> open(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, app), new Intent(Settings.ACTION_SETTINGS)));
+        overlay = permission("Appear on top", "To open when the screen turns off", "Turn on",
+                () -> open(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, app),
+                        new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION)));
+        permissions = group(access, blocked, overlay);
+
+        // The picture stays put, so every change can be seen while it is made.
+        LinearLayout page = new LinearLayout(this);
+        page.setOrientation(LinearLayout.VERTICAL);
+        page.setFitsSystemWindows(true);
+        LinearLayout pinned = new LinearLayout(this);
+        pinned.setOrientation(LinearLayout.VERTICAL);
+        pinned.setPadding(dp(16), dp(8), dp(16), dp(10));
+        add(pinned, header(), 0);
+        add(pinned, picture(), 12);
+        add(pinned, tabs(), 4);
+        page.addView(pinned, new LinearLayout.LayoutParams(-1, -2));
+
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        col.setPadding(dp(16), 0, dp(16), dp(16));
+        // Things to compare come first, so they fit on one screen with the picture.
+        add(col, permissions, 0);
+        ((LinearLayout.LayoutParams) permissions.getLayoutParams()).bottomMargin = dp(12);
+        pages = new LinearLayout[TAB_NAMES.length];
+        for (int n = 0; n < pages.length; n++) {
+            pages[n] = new LinearLayout(this);
+            pages[n].setOrientation(LinearLayout.VERTICAL);
+            add(col, pages[n], 0);
+        }
+        LinearLayout look = pages[LOOK], times = pages[CLOCK], settings = pages[SETTINGS];
+
+        add(look, heading("Album"), 0);
+        add(look, stylePicker(), 6);
+        add(look, heading("Progress bar"), 16);
+        add(look, barPicker(), 6);
+        lyrics = new Tile(R.drawable.ic_lyrics, "Lyrics");
+        lyrics.view.setOnClickListener(v -> {
+            Prefs.set(this, Prefs.LYRICS, !Prefs.is(this, Prefs.LYRICS));
+            showLyrics();
+        });
+        add(look, pair(toggle(R.drawable.ic_halo, "Halo", "Soft glow", Prefs.HALO), lyrics), 16);
+
+        facePicker = new LinearLayout(this);
+        facePicker.setOrientation(LinearLayout.VERTICAL);
+        fillFaces();
+        add(times, facePicker, 0);
+        add(times, pair(clockColour(), hours()), 12);
+        messageIcons().view.setMinimumHeight(dp(64));
+        add(times, messages.view, 6);
+
+        add(settings, brightness(), 0);
+        add(settings, heading("Battery"), 16);
+        add(settings, pair(offTimer(), toggle(R.drawable.ic_leaf, "Energy saver", "Slower and dimmer", Prefs.SAVER)), 6);
+        add(settings, pair(toggle(R.drawable.ic_bright, "Auto dim", "After 10 seconds", Prefs.DIM),
+                toggle(R.drawable.ic_bolt, "Charging only", "Dark if unplugged", Prefs.CHARGING_ONLY)), 6);
+        add(settings, heading("More"), 16);
+        quickButton().view.setMinimumHeight(dp(64));
+        add(settings, quick.view, 6);
+
+        privacy = text("", 13, Fonts.REGULAR, ui.quiet);
+        privacy.setGravity(Gravity.CENTER);
+        privacy.setPadding(dp(16), 0, dp(16), 0);
+        add(col, privacy, 14);
+        LinearLayout links = row();
+        links.setGravity(Gravity.CENTER);
+        links.addView(link("How it works", this::showGuide));
+        links.addView(link("Open source licences", this::showLicences));
+        add(settings, links, 6);
+        pick(styles, Prefs.style(this));
+        pick(bars, Prefs.bar(this));
+
+        scroll = new ScrollView(this);
+        scroll.setVerticalScrollBarEnabled(false);
+        scroll.setVerticalFadingEdgeEnabled(true);
+        scroll.addView(col);
+        page.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
+        setContentView(page);
+        showTab(state == null ? 0 : state.getInt("tab"));
+        WindowInsetsController bars = getWindow().getInsetsController();
+        int light = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+        if (bars != null) bars.setSystemBarsAppearance(ui.dark ? 0 : light, light);
+    }
+
+    @Override protected void onSaveInstanceState(Bundle state) {
+        super.onSaveInstanceState(state);
+        state.putInt("tab", tab);
+    }
+
+    @Override protected void onResume() {
+        super.onResume();
+        refresh();
+        handler.post(follow);
+    }
+
+    @Override protected void onPause() {
+        handler.removeCallbacks(follow);
+        super.onPause();
+    }
+
+    /** Closing the quick settings panel doesn't resume the screen, but does give it the focus back. */
+    @Override public void onWindowFocusChanged(boolean focused) {
+        super.onWindowFocusChanged(focused);
+        if (focused) refresh();
+    }
+
+    private void showLyrics() {
+        boolean on = Prefs.is(this, Prefs.LYRICS);
+        lyrics.show(on, Prefs.style(this) == BoxView.COVER ? "Tap the cover" : "Cover style only");
+        showPrivacy();
+    }
+
+    /** What the open tab's settings do with someone's data. */
+    private void showPrivacy() {
+        String words = tab == LOOK ? Prefs.is(this, Prefs.LYRICS)
+                ? "To find lyrics, Afterglow sends the song's title, artist, album and length to lrclib.net. "
+                + "It only does this while lyrics are showing."
+                : "While lyrics are off, Afterglow never goes online. What you play stays on your phone."
+                : tab == CLOCK && MessageIcons.wanted(this)
+                ? "Message icons only look at which app a notification is from, not what it says." : "";
+        privacy.setText(words);
+        privacy.setVisibility(words.isEmpty() ? View.GONE : View.VISIBLE);
+    }
+
+    private void showMessages() {
+        boolean on = MessageIcons.wanted(this);
+        messages.show(on, !Prefs.is(this, Prefs.CLOCK) ? "Pick a clock first" : on ? "Under the date" : "Off");
+        showLyrics();
+    }
+
+    private void refresh() {
+        showMessages();
+        enabled.setChecked(Prefs.is(this, Prefs.ENABLED));
+        boolean added = Prefs.is(this, Prefs.TILE_ADDED);
+        quick.show(added, added ? "Added" : "Tap to add");
+        boolean a = MediaWatcher.hasAccess(this), o = Settings.canDrawOverlays(this);
+        access.setVisibility(a ? View.GONE : View.VISIBLE);
+        blocked.setVisibility(a || isFromPlayStore() ? View.GONE : View.VISIBLE);
+        overlay.setVisibility(o ? View.GONE : View.VISIBLE);
+        permissions.setVisibility(a && o ? View.GONE : View.VISIBLE);
+        status.setText(!a || !o ? "Turn on the permissions below"
+                : Prefs.is(this, Prefs.ENABLED) ? "Play a song, then press power"
+                : "Turned off");
+        if (a && o && !Prefs.is(this, Prefs.GUIDE_SEEN)) showGuide();
+    }
+
+    @Override protected void onDestroy() {
+        if (popup != null) popup.dismiss();
+        super.onDestroy();
+    }
+
+    // ---- sections ----
+
+    private View header() {
+        LinearLayout r = row();
+        ImageView mark = new ImageView(this);
+        mark.setImageResource(R.drawable.ic_app);
+        mark.setClipToOutline(true);
+        mark.setBackground(shape(0xFF000000, 14, 14));
+        r.addView(mark, new LinearLayout.LayoutParams(dp(44), dp(44)));
+        LinearLayout words = new LinearLayout(this);
+        words.setOrientation(LinearLayout.VERTICAL);
+        words.addView(text("Afterglow", 23, Fonts.BOLD, ui.on));
+        words.addView(status);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, 1);
+        lp.setMargins(dp(12), 0, dp(12), 0);
+        r.addView(words, lp);
+        enabled = new M3Switch(this, ui, Prefs.is(this, Prefs.ENABLED));
+        enabled.setContentDescription("Show when screen turns off");
+        enabled.setOnCheckedChangeListener((v, on) -> {
+            Prefs.set(this, Prefs.ENABLED, on);
+            TileService.requestListeningState(this, QuickTile.component(this));
+            refresh();
+        });
+        r.addView(enabled);
+        return r;
+    }
+
+    private View picture() {
+        FrameLayout f = new FrameLayout(this);
+        f.addView(hero, new FrameLayout.LayoutParams(-1, -2));
+        TextView hint = text("Preview", 13, Fonts.BOLD, ui.onPrimary);
+        hint.setPadding(dp(13), dp(7), dp(13), dp(7));
+        hint.setBackground(shape(ui.primary, 16, 16));
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.END);
+        lp.setMargins(0, 0, dp(12), dp(12));
+        f.addView(hint, lp); // taps on it fall through to the picture
+        return f;
+    }
+
+    private TextView heading(String words) {
+        TextView t = text(words, 14, Fonts.BOLD, ui.quiet);
+        t.setPadding(dp(6), 0, dp(6), 0);
+        t.setAccessibilityHeading(true);
+        return t;
+    }
+
+    /** How it looks, its clock, and how it behaves. */
+    private View tabs() {
+        LinearLayout r = row();
+        tabs = new TextView[TAB_NAMES.length];
+        for (int n = 0; n < tabs.length; n++) {
+            int picked = n;
+            tabs[n] = text(TAB_NAMES[n], 15, Fonts.BOLD, ui.quiet);
+            tabs[n].setGravity(Gravity.CENTER);
+            tabs[n].setOnClickListener(v -> showTab(picked));
+            r.addView(tabs[n], new LinearLayout.LayoutParams(0, dp(48), 1));
+        }
+        return r;
+    }
+
+    /** The open tab has a short line under its name. */
+    private void showTab(int picked) {
+        if (picked != tab) scroll.scrollTo(0, 0);
+        tab = picked;
+        for (int n = 0; n < tabs.length; n++) {
+            boolean on = n == picked;
+            pages[n].setVisibility(on ? View.VISIBLE : View.GONE);
+            tabs[n].setSelected(on);
+            tabs[n].setTextColor(on ? ui.primary : ui.quiet);
+            LayerDrawable line = new LayerDrawable(new Drawable[]{shape(on ? ui.primary : 0, 3, 0)});
+            line.setLayerGravity(0, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+            line.setLayerSize(0, dp(48), dp(3));
+            tabs[n].setBackground(new RippleDrawable(ColorStateList.valueOf(Scheme.alpha(ui.on, 0x1F)), line,
+                    shape(0xFFFFFFFF, 16, 16)));
+        }
+        showPrivacy();
+    }
+
+    /** Material's connected buttons: the picked one is a full pill. */
+    private View stylePicker() {
+        styles = new TextView[BoxView.STYLE_NAMES.length];
+        return connected(styles, BoxView.STYLE_NAMES, style -> {
+            Prefs.setStyle(this, style);
+            showLyrics();
+        });
+    }
+
+    private View barPicker() {
+        bars = new TextView[WaveView.KIND_NAMES.length];
+        return connected(bars, WaveView.KIND_NAMES, bar -> Prefs.setBar(this, bar));
+    }
+
+    private View connected(TextView[] all, String[] names, IntConsumer set) {
+        LinearLayout r = row();
+        for (int n = 0; n < all.length; n++) {
+            int mine = n;
+            all[n] = text(names[n], 16, Fonts.MEDIUM, ui.on);
+            all[n].setGravity(Gravity.CENTER);
+            all[n].setOnClickListener(v -> {
+                set.accept(mine);
+                pick(all, mine);
+                hero.rebuild();
+            });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(48), 1);
+            if (n > 0) lp.setMarginStart(dp(3));
+            r.addView(all[n], lp);
+        }
+        return r;
+    }
+
+    private void pick(TextView[] all, int picked) {
+        for (int n = 0; n < all.length; n++) {
+            boolean on = n == picked;
+            float left = on || n == 0 ? 24 : 8, right = on || n == all.length - 1 ? 24 : 8;
+            GradientDrawable d = new GradientDrawable();
+            d.setColor(on ? ui.primary : ui.card);
+            float l = dp(left), rr = dp(right);
+            d.setCornerRadii(new float[]{l, l, rr, rr, rr, rr, l, l});
+            all[n].setBackground(ripple(d));
+            all[n].setTextColor(on ? ui.onPrimary : ui.on);
+            all[n].setSelected(on);
+        }
+    }
+
+    /** No clock, then each clock face, in two rows. */
+    private void fillFaces() {
+        facePicker.removeAllViews();
+        faces = new LinearLayout[1 + ClockView.NAMES.length];
+        LinearLayout r = null;
+        for (int n = 0; n < faces.length; n++) {
+            int tile = n, face = n - 1;
+            boolean none = n == 0, starts = n % 4 == 0;
+            if (starts) {
+                r = row();
+                add(facePicker, r, n == 0 ? 0 : 6);
+            }
+            View sample;
+            if (none) {
+                TextView off = text("Off", 17, Fonts.MEDIUM, ui.on);
+                off.setGravity(Gravity.CENTER);
+                sample = off;
+            } else {
+                sample = ClockView.sample(this, face);
+                sample.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+            }
+            TextView label = text(none ? "No clock" : ClockView.NAMES[face], 12, Fonts.MEDIUM, ui.on);
+            label.setSingleLine(true);
+            label.setGravity(Gravity.CENTER);
+
+            faces[n] = new LinearLayout(this);
+            faces[n].setOrientation(LinearLayout.VERTICAL);
+            faces[n].setPadding(0, dp(6), 0, dp(10));
+            faces[n].setContentDescription(none ? "No clock" : ClockView.NAMES[face] + " clock");
+            faces[n].addView(sample, new LinearLayout.LayoutParams(-1, 0, 1));
+            faces[n].addView(label, new LinearLayout.LayoutParams(-1, -2));
+            faces[n].setOnClickListener(v -> {
+                Prefs.set(this, Prefs.CLOCK, !none);
+                if (!none) Prefs.setFace(this, face);
+                pickFace(tile);
+                showMessages();
+                hero.rebuildClock();
+            });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(84), 1);
+            if (!starts) lp.setMarginStart(dp(6));
+            r.addView(faces[n], lp);
+        }
+        pickFace(shownFace());
+    }
+
+    private Tile clockColour() {
+        Tile t = new Tile(R.drawable.ic_palette, "Clock colour");
+        Runnable show = () -> t.show(Prefs.is(this, Prefs.TINT), Prefs.is(this, Prefs.TINT) ? "From the cover" : "White");
+        show.run();
+        t.view.setOnClickListener(v -> {
+            Prefs.set(this, Prefs.TINT, !Prefs.is(this, Prefs.TINT));
+            show.run();
+            hero.refresh();
+        });
+        return t;
+    }
+
+    private Tile hours() {
+        Tile t = new Tile(R.drawable.ic_clock, "24-hour");
+        Runnable show = () -> t.show(Prefs.hours24(this), Prefs.hours24(this) ? "Like 21:30" : "Now 12-hour");
+        show.run();
+        t.view.setOnClickListener(v -> {
+            Prefs.set(this, Prefs.HOURS24, !Prefs.hours24(this));
+            show.run();
+            fillFaces();
+            hero.rebuildClock();
+        });
+        return t;
+    }
+
+    private Tile messageIcons() {
+        messages = new Tile(R.drawable.ic_message, "Message icons");
+        messages.view.setOnClickListener(v -> {
+            if (!Prefs.is(this, Prefs.CLOCK)) {
+                scroll.smoothScrollTo(0, 0); // where the clocks are
+                return;
+            }
+            Prefs.set(this, Prefs.MESSAGES, !Prefs.is(this, Prefs.MESSAGES));
+            showMessages();
+            hero.rebuildClock();
+        });
+        return messages;
+    }
+
+    private int shownFace() { return Prefs.is(this, Prefs.CLOCK) ? 1 + Prefs.face(this) : 0; }
+
+    private void pickFace(int picked) {
+        for (int n = 0; n < faces.length; n++) {
+            boolean on = n == picked;
+            faces[n].setBackground(ripple(shape(on ? ui.primary : ui.card, on ? 26 : 16, on ? 26 : 16)));
+            faces[n].setSelected(on);
+            int color = on ? ui.onPrimary : ui.on;
+            View sample = faces[n].getChildAt(0);
+            if (sample instanceof ClockView) ((ClockView) sample).setColor(color);
+            else ((TextView) sample).setTextColor(color);
+            ((TextView) faces[n].getChildAt(1)).setTextColor(color);
+        }
+    }
+
+    private View brightness() {
+        LinearLayout c = new LinearLayout(this);
+        c.setOrientation(LinearLayout.VERTICAL);
+        c.setPadding(dp(18), dp(12), dp(18), dp(4));
+        c.setBackground(shape(ui.card, 24, 24));
+        LinearLayout head = row();
+        head.addView(text("Brightness", 15, Fonts.MEDIUM, ui.on), new LinearLayout.LayoutParams(0, -2, 1));
+        TextView value = text(levelName(Prefs.level(this)), 14, Fonts.BOLD, ui.primary);
+        head.addView(value);
+        c.addView(head, new LinearLayout.LayoutParams(-1, -2));
+        M3Slider bar = new M3Slider(this, ui);
+        bar.setMax(100);
+        bar.setProgress(Prefs.level(this));
+        bar.setContentDescription("Brightness");
+        bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar s, int v, boolean user) {
+                if (!user) return;
+                int level = Prefs.snap(v);
+                if (level != v) s.setProgress(level);
+                if (level == Prefs.level(MainActivity.this)) return;
+                if (level == Prefs.STANDARD) s.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+                Prefs.setLevel(MainActivity.this, level);
+                value.setText(levelName(level));
+                hero.setLevel(level);
+            }
+            @Override public void onStartTrackingTouch(SeekBar s) {}
+            @Override public void onStopTrackingTouch(SeekBar s) {}
+        });
+        c.addView(bar, new LinearLayout.LayoutParams(-1, -2));
+        return c;
+    }
+
+    private static String levelName(int level) {
+        int away = (level - Prefs.STANDARD) * 2;
+        return away == 0 ? "Standard" : (away > 0 ? "+" : "\u2212") + Math.abs(away);
+    }
+
+    private View pair(Tile a, Tile b) {
+        LinearLayout r = row();
+        r.addView(a.view, new LinearLayout.LayoutParams(0, dp(64), 1));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(64), 1);
+        lp.setMarginStart(dp(6));
+        r.addView(b.view, lp);
+        return r;
+    }
+
+    /** One tap, like the tiles in quick settings. */
+    private final class Tile {
+        final LinearLayout view = row();
+        private final ImageView icon = new ImageView(MainActivity.this);
+        private final TextView title, detail;
+        private boolean on;
+
+        Tile(int image, String name) {
+            icon.setImageResource(image);
+            title = text(name, 15, Fonts.MEDIUM, ui.on);
+            detail = text("", 12, Fonts.REGULAR, ui.quiet);
+            title.setSingleLine(true);
+            detail.setSingleLine(true);
+            LinearLayout words = new LinearLayout(MainActivity.this);
+            words.setOrientation(LinearLayout.VERTICAL);
+            words.addView(title);
+            words.addView(detail);
+
+            view.setPadding(dp(16), 0, dp(10), 0);
+            view.addView(icon, new LinearLayout.LayoutParams(dp(24), dp(24)));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, 1);
+            lp.setMarginStart(dp(12));
+            view.addView(words, lp);
+            view.setAccessibilityDelegate(new View.AccessibilityDelegate() {
+                @SuppressWarnings("deprecation") // its replacement needs Android 16
+                @Override public void onInitializeAccessibilityNodeInfo(View host, AccessibilityNodeInfo info) {
+                    super.onInitializeAccessibilityNodeInfo(host, info);
+                    info.setClassName(Switch.class.getName());
+                    info.setCheckable(true);
+                    info.setChecked(on);
+                }
+            });
+        }
+
+        void show(boolean on, String more) {
+            this.on = on;
+            detail.setText(more);
+            view.setContentDescription(title.getText() + ", " + more);
+            view.setBackground(ripple(shape(on ? ui.primary : ui.card, on ? 32 : 18, on ? 32 : 18)));
+            icon.setImageTintList(ColorStateList.valueOf(on ? ui.onPrimary : ui.on));
+            title.setTextColor(on ? ui.onPrimary : ui.on);
+            detail.setTextColor(on ? ui.onPrimary : ui.quiet);
+        }
+    }
+
+    private Tile toggle(int icon, String name, String detail, String key) {
+        Tile t = new Tile(icon, name);
+        t.show(Prefs.is(this, key), detail);
+        t.view.setOnClickListener(v -> {
+            Prefs.set(this, key, !Prefs.is(this, key));
+            t.show(Prefs.is(this, key), detail);
+            hero.refresh();
+        });
+        return t;
+    }
+
+    /** Each tap picks the next time. */
+    private Tile offTimer() {
+        Tile t = new Tile(R.drawable.ic_timer, "Auto off");
+        Runnable show = () -> {
+            int minutes = Prefs.offAfter(this);
+            t.show(minutes != 0, minutes > 0 ? "After " + minutes + " minutes"
+                    : minutes == Prefs.EACH_SONG ? "Each song, 20 s" : "Never");
+        };
+        show.run();
+        t.view.setOnClickListener(v -> {
+            Prefs.nextOffAfter(this);
+            show.run();
+        });
+        return t;
+    }
+
+    /** Asks Android to put the on/off button in the quick settings panel. */
+    private Tile quickButton() {
+        quick = new Tile(R.drawable.ic_tile, "Quick button");
+        quick.view.setOnClickListener(v -> addQuickButton());
+        return quick;
+    }
+
+    private void addQuickButton() {
+        getSystemService(StatusBarManager.class).requestAddTileService(
+                QuickTile.component(this), "Afterglow", Icon.createWithResource(this, R.drawable.ic_tile),
+                getMainExecutor(), result -> {
+                    if (result == StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ADDED
+                            || result == StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ALREADY_ADDED) {
+                        Prefs.set(this, Prefs.TILE_ADDED, true);
+                        refresh();
+                    }
+                });
+    }
+
+    private View permission(String name, String why, String button, Runnable onClick) {
+        return action(R.drawable.ic_power, name, why, button, onClick);
+    }
+
+    private View action(int icon, String name, String why, String button, Runnable onClick) {
+        LinearLayout r = item(icon, name, why);
+        TextView go = text(button, 15, Fonts.BOLD, ui.onPrimary);
+        go.setPadding(dp(18), dp(10), dp(18), dp(10));
+        go.setBackground(shape(ui.primary, 22, 22));
+        r.addView(go);
+        r.setOnClickListener(v -> onClick.run());
+        return r;
+    }
+
+    /** Not every phone has the exact settings page. */
+    private void open(Intent page, Intent otherwise) {
+        try {
+            startActivity(page);
+        } catch (ActivityNotFoundException | SecurityException e) {
+            startActivity(otherwise);
+        }
+    }
+
+    private boolean isFromPlayStore() {
+        try {
+            return "com.android.vending".equals(
+                    getPackageManager().getInstallSourceInfo(getPackageName()).getInstallingPackageName());
+        } catch (PackageManager.NameNotFoundException e) {
+            return false;
+        }
+    }
+
+    /** Only what can't be guessed from the settings themselves. */
+    private void showGuide() {
+        Prefs.set(this, Prefs.GUIDE_SEEN, true);
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        col.setPadding(dp(8), dp(24), dp(8), 0);
+        TextView title = text("How it works", 23, Fonts.BOLD, ui.on);
+        title.setPadding(dp(16), 0, dp(16), dp(8));
+        col.addView(title);
+        col.addView(item(R.drawable.ic_play, "Play a song, press power", "Your music shows on a black screen"));
+        col.addView(item(R.drawable.ic_power, "Tap the black part", "To get to your lock screen"));
+        col.addView(item(R.drawable.ic_note, "Swipe the cover to skip", "Hold it to open your music app"));
+        col.addView(item(R.drawable.ic_timer, "Save more battery", "Auto off turns it black after a while"));
+        String name = "Quick button", why = "On and off, next to Wi-Fi and torch";
+        col.addView(Prefs.is(this, Prefs.TILE_ADDED) ? item(R.drawable.ic_tile, name, why)
+                : action(R.drawable.ic_tile, name, why, "Add", () -> {
+                    popup.dismiss();
+                    addQuickButton();
+                }));
+        TextView tip = text("Paused songs show too, until you clear their notification.", 13, Fonts.REGULAR, ui.quiet);
+        tip.setPadding(dp(16), dp(10), dp(16), 0);
+        col.addView(tip);
+        showPopup(col, "Got it");
+    }
+
+    private void showPopup(View content, String button) {
+        ScrollView s = new ScrollView(this);
+        s.addView(content);
+        popup = new AlertDialog.Builder(this).setView(s).setPositiveButton(button, null).create();
+        popup.getWindow().setBackgroundDrawable(shape(ui.card, 28, 28));
+        popup.show();
+        popup.getButton(AlertDialog.BUTTON_POSITIVE).setTextColor(ui.primary);
+    }
+
+    private TextView link(String name, Runnable onClick) {
+        TextView t = text(name, 13, Fonts.BOLD, ui.primary);
+        t.setPadding(dp(14), dp(14), dp(14), dp(14));
+        t.setOnClickListener(v -> onClick.run());
+        return t;
+    }
+
+    private void showLicences() {
+        StringBuilder all = new StringBuilder();
+        String[] names = {"Google Sans Flex", "Instrument Serif (changed)", "Anton (changed)", "Monoton (changed)",
+                "Material Color Utilities"};
+        String[] files = {"GoogleSansFlex-OFL.txt", "InstrumentSerif-OFL.txt", "Anton-OFL.txt", "Monoton-OFL.txt",
+                "material-color-utilities-Apache-2.0.txt"};
+        for (int n = 0; n < files.length; n++) {
+            String file = files[n];
+            try (InputStream in = getAssets().open(file)) {
+                all.append(n == 0 ? "" : "\n\n").append(names[n]).append("\n\n")
+                        .append(new String(in.readAllBytes(), StandardCharsets.UTF_8).trim());
+            } catch (IOException e) {
+                all.append(file).append(" could not be read");
+            }
+        }
+        TextView t = text(all.toString(), 12, Fonts.REGULAR, ui.on);
+        t.setPadding(dp(24), dp(16), dp(24), dp(16));
+        showPopup(t, "Close");
+    }
+
+    // ---- pieces ----
+
+    /** Rows that read as one card: round outside, tight inside, a hair apart. */
+    private LinearLayout group(View... rows) {
+        LinearLayout g = new LinearLayout(this);
+        g.setOrientation(LinearLayout.VERTICAL);
+        for (int i = 0; i < rows.length; i++) {
+            GradientDrawable d = shape(ui.card, i == 0 ? 26 : 6, i == rows.length - 1 ? 26 : 6);
+            rows[i].setBackground(rows[i].hasOnClickListeners() ? ripple(d) : d);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+            if (i > 0) lp.topMargin = dp(3);
+            g.addView(rows[i], lp);
+        }
+        return g;
+    }
+
+    private LinearLayout item(int icon, String name, String detail) {
+        ImageView i = new ImageView(this);
+        i.setImageResource(icon);
+        i.setImageTintList(ColorStateList.valueOf(ui.onSecondaryContainer));
+        i.setPadding(dp(9), dp(9), dp(9), dp(9));
+        i.setBackground(shape(ui.secondaryContainer, 21, 21));
+
+        LinearLayout words = new LinearLayout(this);
+        words.setOrientation(LinearLayout.VERTICAL);
+        words.addView(text(name, 17, Fonts.MEDIUM, ui.on));
+        words.addView(text(detail, 14, Fonts.REGULAR, ui.quiet));
+
+        LinearLayout r = row();
+        r.setPadding(dp(16), dp(14), dp(18), dp(14));
+        r.addView(i, new LinearLayout.LayoutParams(dp(42), dp(42)));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, 1);
+        lp.setMargins(dp(16), 0, dp(12), 0);
+        r.addView(words, lp);
+        return r;
+    }
+
+    private LinearLayout row() {
+        LinearLayout r = new LinearLayout(this);
+        r.setGravity(Gravity.CENTER_VERTICAL);
+        return r;
+    }
+
+    private GradientDrawable shape(int color, int top, int bottom) {
+        float t = dp(top), b = dp(bottom);
+        GradientDrawable d = new GradientDrawable();
+        d.setColor(color);
+        d.setCornerRadii(new float[]{t, t, t, t, b, b, b, b});
+        return d;
+    }
+
+    private RippleDrawable ripple(GradientDrawable d) {
+        return new RippleDrawable(ColorStateList.valueOf(Scheme.alpha(ui.on, 0x1F)), d, null);
+    }
+
+    private TextView text(String s, int sp, int weight, int color) {
+        TextView t = new TextView(this);
+        t.setText(s);
+        t.setTextSize(sp);
+        t.setTextColor(color);
+        t.setTypeface(Fonts.text(this, weight));
+        return t;
+    }
+
+    private void add(LinearLayout col, View v, int top) {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+        lp.topMargin = dp(top);
+        col.addView(v, lp);
+    }
+
+    private int dp(float v) { return Math.round(v * getResources().getDisplayMetrics().density); }
+}

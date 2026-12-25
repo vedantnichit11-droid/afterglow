@@ -1,0 +1,12 @@
+# Built files
+/build/
+/share/
+
+# Keys and passwords
+*.keystore
+*.jks
+*password*
+
+# Notes and measurements kept on this computer
+/TODO.md
+/test/logs/

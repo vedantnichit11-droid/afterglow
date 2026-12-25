@@ -1,0 +1,63 @@
+package app.musicbox;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+import android.text.format.DateFormat;
+
+final class Prefs {
+    static final String ENABLED = "enabled", CLOCK = "clock", DIM = "dim", CHARGING_ONLY = "charging_only",
+            HALO = "halo", TINT = "tint", TILE_ADDED = "tile_added", GUIDE_SEEN = "guide_seen", LYRICS = "lyrics",
+            HOURS24 = "hours24", MESSAGES = "messages", SAVER = "saver";
+
+    private Prefs() {}
+
+    private static SharedPreferences p(Context c) { return c.getSharedPreferences("box", Context.MODE_PRIVATE); }
+
+    /** Extras are off until chosen; the app itself, the halo and the energy saver start on. */
+    static boolean is(Context c, String key) {
+        return p(c).getBoolean(key, ENABLED.equals(key) || HALO.equals(key) || SAVER.equals(key));
+    }
+    static void set(Context c, String key, boolean on) { p(c).edit().putBoolean(key, on).apply(); }
+
+    /** Brightness setting: 0 darkest, 50 standard, 100 brightest. */
+    static final int STANDARD = 50;
+    private static final float DARKEST = 0.02f, NORMAL = 0.25f;
+
+    static int level(Context c) { return p(c).getInt("level", STANDARD); }
+    static void setLevel(Context c, int v) { p(c).edit().putInt("level", v).apply(); }
+
+    /** Share of the screen's full brightness. Equal steps on the bar look equal to the eye. */
+    static float brightness(int level) {
+        float away = (level - STANDARD) / 50f;
+        return NORMAL * (float) Math.pow(away > 0 ? 1 / NORMAL : NORMAL / DARKEST, away);
+    }
+
+    /** Close to the middle counts as the middle. */
+    static int snap(int level) { return Math.abs(level - STANDARD) <= 3 ? STANDARD : level; }
+
+    /** Shows each song for a moment, with the screen off in between. */
+    static final int EACH_SONG = -1;
+    /** Minutes until the box goes dark by itself, 0 for never. */
+    private static final int[] OFF_AFTER = {0, EACH_SONG, 5, 15, 30};
+    static int offAfter(Context c) { return p(c).getInt("off_after", 0); }
+    static void nextOffAfter(Context c) {
+        int now = offAfter(c), i = 0;
+        while (i < OFF_AFTER.length - 1 && OFF_AFTER[i] != now) i++;
+        p(c).edit().putInt("off_after", OFF_AFTER[(i + 1) % OFF_AFTER.length]).apply();
+    }
+
+    /** One of the ClockView faces. Not "face", which numbered the four clocks before 3.9. */
+    static int face(Context c) { return p(c).getInt("clock_face", ClockView.STACKED); }
+    static void setFace(Context c, int v) { p(c).edit().putInt("clock_face", v).apply(); }
+
+    /** Follows the phone until chosen in the app. */
+    static boolean hours24(Context c) { return p(c).getBoolean(HOURS24, DateFormat.is24HourFormat(c)); }
+
+    /** One of the WaveView kinds of progress bar. */
+    static int bar(Context c) { return p(c).getInt("bar", WaveView.WAVY); }
+    static void setBar(Context c, int v) { p(c).edit().putInt("bar", v).apply(); }
+
+    /** One of the BoxView styles. */
+    static int style(Context c) { return p(c).getInt("style", BoxView.FILLED); }
+    static void setStyle(Context c, int v) { p(c).edit().putInt("style", v).apply(); }
+}

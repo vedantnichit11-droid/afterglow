@@ -1,0 +1,453 @@
+package app.musicbox;
+
+import android.app.KeyguardManager;
+import android.app.Notification;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.content.BroadcastReceiver;
+import android.content.ComponentName;
+import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
+import android.content.pm.PackageManager;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.drawable.Drawable;
+import android.hardware.Sensor;
+import android.hardware.SensorEvent;
+import android.hardware.SensorEventListener;
+import android.hardware.SensorManager;
+import android.hardware.display.DisplayManager;
+import android.media.AudioManager;
+import android.media.MediaMetadata;
+import android.media.session.MediaController;
+import android.media.session.MediaSessionManager;
+import android.media.session.PlaybackState;
+import android.os.BatteryManager;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.PowerManager;
+import android.os.SystemClock;
+import android.provider.Settings;
+import android.service.notification.NotificationListenerService;
+import android.service.notification.StatusBarNotification;
+import android.text.TextUtils;
+import android.util.Log;
+import android.view.Display;
+
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+
+/** Kept alive by Android while notification access is on. Opens the box when the screen turns off. */
+public class MediaWatcher extends NotificationListenerService {
+    private static final String TAG = "Afterglow";
+    private static final long LOCK_WAIT_MS = 10_000;
+
+    private static MediaWatcher instance;
+    /** True from screen off until the box lights up. */
+    static boolean waiting;
+
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private PowerManager.WakeLock cpu;
+    private boolean registered, asleep;
+    private long screenOffAt;
+
+    private final BroadcastReceiver screen = new BroadcastReceiver() {
+        @Override public void onReceive(Context c, Intent i) {
+            checkScreen();
+            if (Intent.ACTION_USER_PRESENT.equals(i.getAction())
+                    && !getSystemService(KeyguardManager.class).isKeyguardLocked()) BoxActivity.unlocked();
+        }
+    };
+
+    /** Hears about the screen going dark well before the screen-off broadcast arrives. */
+    private final DisplayManager.DisplayListener display = new DisplayManager.DisplayListener() {
+        @Override public void onDisplayChanged(int id) { if (id == Display.DEFAULT_DISPLAY) checkScreen(); }
+        @Override public void onDisplayAdded(int id) {}
+        @Override public void onDisplayRemoved(int id) {}
+    };
+
+    /** Runs once each time the phone goes to sleep or wakes, whichever signal comes first. */
+    private void checkScreen() {
+        boolean nowAsleep = !getSystemService(PowerManager.class).isInteractive();
+        if (nowAsleep == asleep) return;
+        asleep = nowAsleep;
+        if (nowAsleep) {
+            onScreenOff();
+        } else {
+            stopAwaitingSong();
+            if (!waiting) return;
+            // Someone turned the screen on before the box was lit: leave them alone.
+            stopWaiting();
+            BoxActivity.close();
+        }
+    }
+
+    /** Lights the screen once the phone is locked and the box is ready behind the dark screen. */
+    private final Runnable lightWhenReady = new Runnable() {
+        @Override public void run() {
+            KeyguardManager km = getSystemService(KeyguardManager.class);
+            // Lighting up before the lock kicks in would leave the phone unlocked behind the box.
+            boolean locked = km.isKeyguardLocked() || !km.isKeyguardSecure();
+            long waited = SystemClock.elapsedRealtime() - screenOffAt;
+            if (locked && BoxActivity.isReady(waited > 600)) {
+                Log.i(TAG, "lighting screen");
+                stopWaiting();
+                BoxActivity.lightUp();
+                openBox();
+            } else if (waited < LOCK_WAIT_MS) {
+                handler.postDelayed(this, waited < 1_000 ? 20 : 150);
+            } else {
+                Log.i(TAG, "phone did not lock in time, box not shown");
+                stopWaiting();
+                BoxActivity.close();
+            }
+        }
+    };
+
+    private void onScreenOff() {
+        // Screen turned off while the box was up: the user wants it properly off.
+        boolean wasShowing = BoxActivity.wasShowing(), awaits = BoxActivity.awaitsSong();
+        BoxActivity.close();
+        if (!wasShowing) lightBox();
+        else if (awaits) awaitSong(); // it went dark by itself
+    }
+
+    private void lightBox() {
+        if (!Prefs.is(this, Prefs.ENABLED) || !Settings.canDrawOverlays(this)) return;
+        if (Prefs.is(this, Prefs.CHARGING_ONLY) && !isPluggedIn()) return;
+        // Ringing or in a call: a lit box would be in the way, or against someone's face.
+        if (getSystemService(AudioManager.class).getMode() != AudioManager.MODE_NORMAL) return;
+        if (current(this) == null) {
+            Log.i(TAG, "no music notification, staying away");
+            return;
+        }
+        screenOffAt = SystemClock.elapsedRealtime();
+        waiting = true;
+        cpu.acquire(LOCK_WAIT_MS + 2_000);
+        // Open the box while the screen is dark, so the lock screen never shows before it.
+        Log.i(TAG, "opening box");
+        openBox();
+        handler.removeCallbacks(lightWhenReady);
+        handler.postDelayed(lightWhenReady, 40);
+    }
+
+    // ---- a look at each new song ----
+
+    /** The player that is listened to while the screen is off, and the song that was last shown. */
+    private MediaController awaited;
+    private String lastSong;
+
+    private final MediaController.Callback songs = new MediaController.Callback() {
+        @Override public void onMetadataChanged(MediaMetadata m) { check(); }
+        /** A song that takes long to load has its name before it plays. */
+        @Override public void onPlaybackStateChanged(PlaybackState s) { if (isPlaying(s)) check(); }
+
+        private void check() {
+            if (awaited == null || name(awaited).equals(lastSong)) return;
+            // Players send a song in pieces.
+            cpu.acquire(2_000);
+            handler.removeCallbacks(newSong);
+            handler.postDelayed(newSong, 700);
+        }
+        @Override public void onSessionDestroyed() { stopAwaitingSong(); }
+    };
+
+    private final Runnable newSong = this::showNewSong;
+
+    private void showNewSong() {
+        if (awaited == null) return;
+        if (!isPlaying(awaited.getPlaybackState())) {
+            Log.i(TAG, "new song not playing yet");
+            return;
+        }
+        String song = name(awaited);
+        if (song.equals(lastSong)) return;
+        lastSong = song;
+        ifNotCovered(() -> {
+            if (awaited == null || !asleep) return;
+            stopAwaitingSong();
+            Log.i(TAG, "new song");
+            lightBox();
+        });
+    }
+
+    /** Without the length and album, which players may send later. */
+    private static String name(MediaController m) {
+        Song s = Song.of(m);
+        return s.title + "\n" + s.artist;
+    }
+
+    private void awaitSong() {
+        stopAwaitingSong();
+        awaited = playing(this);
+        if (awaited == null) return;
+        lastSong = name(awaited);
+        awaited.registerCallback(songs, handler);
+        Log.i(TAG, "dark until the next song");
+    }
+
+    private void stopAwaitingSong() {
+        if (awaited != null) awaited.unregisterCallback(songs);
+        awaited = null;
+        handler.removeCallbacks(newSong);
+    }
+
+    /** In a pocket or face down there is nobody to see it: waits for the next song. */
+    private void ifNotCovered(Runnable then) {
+        SensorManager sensors = getSystemService(SensorManager.class);
+        Sensor near = sensors.getDefaultSensor(Sensor.TYPE_PROXIMITY);
+        if (near == null) {
+            then.run();
+            return;
+        }
+        cpu.acquire(2_000);
+        boolean[] answered = {false};
+        SensorEventListener once = new SensorEventListener() {
+            @Override public void onSensorChanged(SensorEvent e) {
+                if (answered[0]) return;
+                answered[0] = true;
+                sensors.unregisterListener(this);
+                if (e.values[0] >= Math.min(5, near.getMaximumRange())) then.run();
+                else Log.i(TAG, "covered, staying dark");
+            }
+            @Override public void onAccuracyChanged(Sensor s, int accuracy) {}
+        };
+        sensors.registerListener(once, near, SensorManager.SENSOR_DELAY_NORMAL, handler);
+        // The sensor only speaks up when something changes on some phones. The box itself also watches for pockets.
+        handler.postDelayed(() -> {
+            sensors.unregisterListener(once);
+            if (answered[0]) return;
+            Log.i(TAG, "no word from the distance sensor");
+            then.run();
+        }, 1_000);
+    }
+
+    private void openBox() {
+        startActivity(new Intent(this, BoxActivity.class)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_NO_ANIMATION));
+    }
+
+    private boolean isPluggedIn() {
+        Intent battery = registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+        return battery != null && battery.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0;
+    }
+
+    private void stopWaiting() {
+        waiting = false;
+        handler.removeCallbacks(lightWhenReady);
+        if (cpu != null && cpu.isHeld()) cpu.release();
+    }
+
+    @Override public void onListenerConnected() {
+        instance = this;
+        if (registered) return;
+        cpu = getSystemService(PowerManager.class)
+                .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Afterglow:lockwait");
+        cpu.setReferenceCounted(false);
+        IntentFilter f = new IntentFilter(Intent.ACTION_SCREEN_OFF);
+        f.addAction(Intent.ACTION_SCREEN_ON);
+        f.addAction(Intent.ACTION_USER_PRESENT);
+        // The unlock message comes from the lock screen's own app, which counts as a stranger. Only
+        // parts of Android may send any of these.
+        registerReceiver(screen, f, Context.RECEIVER_EXPORTED);
+        asleep = !getSystemService(PowerManager.class).isInteractive();
+        getSystemService(DisplayManager.class).registerDisplayListener(display, handler);
+        registered = true;
+        Log.i(TAG, "watching");
+    }
+
+    @Override public void onNotificationPosted(StatusBarNotification n) { BoxActivity.messagesChanged(); }
+    @Override public void onNotificationRemoved(StatusBarNotification n) { BoxActivity.messagesChanged(); }
+    @Override public void onNotificationRankingUpdate(RankingMap r) { BoxActivity.messagesChanged(); }
+
+    @Override public void onListenerDisconnected() { shutDown(); }
+
+    @Override public void onDestroy() {
+        shutDown();
+        super.onDestroy();
+    }
+
+    private void shutDown() {
+        if (registered) {
+            stopWaiting();
+            stopAwaitingSong();
+            unregisterReceiver(screen);
+            getSystemService(DisplayManager.class).unregisterDisplayListener(display);
+            registered = false;
+        }
+        instance = null;
+    }
+
+    // ---- helpers shared with the box ----
+
+    static ComponentName component(Context c) { return new ComponentName(c, MediaWatcher.class); }
+
+    static boolean hasAccess(Context c) {
+        return c.getSystemService(NotificationManager.class).isNotificationListenerAccessGranted(component(c));
+    }
+
+    static List<MediaController> sessions(Context c) {
+        if (!hasAccess(c)) return Collections.emptyList();
+        try {
+            return c.getSystemService(MediaSessionManager.class).getActiveSessions(component(c));
+        } catch (SecurityException e) {
+            return Collections.emptyList();
+        }
+    }
+
+    static boolean isPlaying(PlaybackState s) {
+        if (s == null) return false;
+        switch (s.getState()) {
+            case PlaybackState.STATE_PLAYING:
+            case PlaybackState.STATE_BUFFERING:
+            case PlaybackState.STATE_CONNECTING:
+            case PlaybackState.STATE_SKIPPING_TO_NEXT:
+            case PlaybackState.STATE_SKIPPING_TO_PREVIOUS:
+            case PlaybackState.STATE_SKIPPING_TO_QUEUE_ITEM:
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    static MediaController playing(Context c) {
+        for (MediaController m : sessions(c)) if (isPlaying(m.getPlaybackState())) return m;
+        return null;
+    }
+
+    /**
+     * The playing song, or else a paused one whose notification is still there. Players keep a song
+     * loaded long after their notification is gone, and by then the user is done with it.
+     */
+    static MediaController current(Context c) {
+        MediaController playing = playing(c);
+        if (playing != null) return playing;
+        for (MediaController m : sessions(c)) {
+            PlaybackState s = m.getPlaybackState();
+            MediaMetadata song = m.getMetadata();
+            if (s == null || song == null || s.getState() == PlaybackState.STATE_NONE) continue;
+            if (!TextUtils.isEmpty(song.getText(MediaMetadata.METADATA_KEY_TITLE))
+                    || !TextUtils.isEmpty(song.getText(MediaMetadata.METADATA_KEY_DISPLAY_TITLE))) {
+                if (musicNotification(m.getPackageName()) != null) return m;
+            }
+        }
+        return null;
+    }
+
+    private static Notification musicNotification(String pkg) {
+        if (instance == null) return null;
+        try {
+            for (StatusBarNotification n : instance.getActiveNotifications()) {
+                if (n.getPackageName().equals(pkg)
+                        && n.getNotification().extras.containsKey(Notification.EXTRA_MEDIA_SESSION)) {
+                    return n.getNotification();
+                }
+            }
+        } catch (RuntimeException e) {
+            Log.w(TAG, "could not read notifications", e);
+        }
+        return null;
+    }
+
+    /** The newest notification of each app, newest app first. Looks at whose they are, never at what they say. */
+    static List<MessageIcons.Message> messages() {
+        List<MessageIcons.Message> found = new ArrayList<>();
+        if (instance == null) return found;
+        try {
+            StatusBarNotification[] all = instance.getActiveNotifications();
+            RankingMap ranks = instance.getCurrentRanking();
+            Arrays.sort(all, (a, b) -> Long.compare(b.getPostTime(), a.getPostTime()));
+            Map<String, StatusBarNotification> newest = new HashMap<>();
+            List<String> apps = new ArrayList<>();
+            for (StatusBarNotification n : all) {
+                if (!isMessage(n, ranks)) continue;
+                String app = n.getPackageName() + n.getUser();
+                StatusBarNotification known = newest.get(app);
+                if (known == null) apps.add(app);
+                // The heading of a group opens the app, one of its messages opens that chat.
+                if (known == null || isHeading(known) && !isHeading(n)) newest.put(app, n);
+            }
+            for (String app : apps) {
+                StatusBarNotification n = newest.get(app);
+                Notification body = n.getNotification();
+                found.add(new MessageIcons.Message(app, appName(n.getPackageName()), n.getKey(), icon(body),
+                        body.contentIntent, (body.flags & Notification.FLAG_AUTO_CANCEL) != 0));
+            }
+        } catch (RuntimeException e) {
+            Log.w(TAG, "could not read notifications", e);
+        }
+        return found;
+    }
+
+    private static boolean isHeading(StatusBarNotification n) {
+        return (n.getNotification().flags & Notification.FLAG_GROUP_SUMMARY) != 0;
+    }
+
+    /** Something that made a sound or popped up. Not music, downloads, silent ones, or what the phone itself hides. */
+    private static boolean isMessage(StatusBarNotification n, RankingMap ranks) {
+        Notification body = n.getNotification();
+        if (n.isOngoing() || !n.isClearable() || n.getPackageName().equals(instance.getPackageName())) return false;
+        if (body.extras.containsKey(Notification.EXTRA_MEDIA_SESSION)
+                || Notification.CATEGORY_TRANSPORT.equals(body.category)
+                || Notification.CATEGORY_PROGRESS.equals(body.category)) return false;
+        if (body.visibility == Notification.VISIBILITY_SECRET) return false;
+        Ranking r = new Ranking();
+        return ranks != null && ranks.getRanking(n.getKey(), r)
+                && r.getImportance() >= NotificationManager.IMPORTANCE_DEFAULT
+                && r.matchesInterruptionFilter() && !r.isSuspended()
+                && r.getLockscreenVisibilityOverride() != Notification.VISIBILITY_SECRET;
+    }
+
+    private static Drawable icon(Notification n) {
+        Drawable d = null;
+        try {
+            if (n.getSmallIcon() != null) d = n.getSmallIcon().loadDrawable(instance);
+        } catch (RuntimeException e) {
+            Log.w(TAG, "no icon from notification", e);
+        }
+        return d != null ? d.mutate() : instance.getDrawable(R.drawable.ic_message);
+    }
+
+    private static String appName(String pkg) {
+        PackageManager pm = instance.getPackageManager();
+        try {
+            return pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString();
+        } catch (PackageManager.NameNotFoundException e) {
+            return "an app";
+        }
+    }
+
+    /** Opening a notification anywhere but in Android's own list leaves it there. */
+    static void clear(String key) {
+        if (instance != null) instance.cancelNotification(key);
+    }
+
+    /** Opens the player: its own choice of screen, or else what a tap on its notification opens. */
+    static PendingIntent playerApp(MediaController m) {
+        if (m.getSessionActivity() != null) return m.getSessionActivity();
+        Notification n = musicNotification(m.getPackageName());
+        return n == null ? null : n.contentIntent;
+    }
+
+    /** Cover from the player's notification, for players that don't put it in the session. */
+    static Bitmap notificationCover(String pkg) {
+        Notification n = musicNotification(pkg);
+        if (n == null || n.getLargeIcon() == null) return null;
+        try {
+            Drawable d = n.getLargeIcon().loadDrawable(instance);
+            if (d == null) return null;
+            Bitmap b = Bitmap.createBitmap(256, 256, Bitmap.Config.ARGB_8888);
+            d.setBounds(0, 0, 256, 256);
+            d.draw(new Canvas(b));
+            return b;
+        } catch (RuntimeException e) {
+            Log.w(TAG, "no cover from notification", e);
+            return null;
+        }
+    }
+}

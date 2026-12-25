@@ -1,0 +1,99 @@
+<p align="center"><img src="docs/icon.png" width="112" alt=""></p>
+
+<h1 align="center">Afterglow</h1>
+
+<p align="center"><b>Your music, on a black screen, when your phone goes to sleep.</b><br>Play a song, press the power button, and the album cover, a clock and the controls stay softly lit.</p>
+
+<p align="center">
+<a href="https://github.com/vedantnichit11-droid/afterglow/releases/latest"><img src="https://img.shields.io/github/v/release/vedantnichit11-droid/afterglow?label=download&color=f2486b" alt="Latest release"></a>
+<img src="https://img.shields.io/badge/Android-13%20or%20newer-ff7a59" alt="Android 13 or newer">
+<img src="https://img.shields.io/badge/size-under%20250%20KB-ffc46b" alt="Under 250 KB">
+</p>
+
+<p align="center"><img src="docs/afterglow.png" alt="Three phones showing Afterglow: a filled box with the Stacked clock, a big album cover with the Elegant clock, and an outlined box with the Neon clock"></p>
+
+It works with music apps that show the usual Android media controls. There are no ads, no account and no tracking.
+
+## Features
+
+- **Colours from the cover.** The controls and the soft glow behind them follow each song.
+- **Three styles.** Filled, Outlined, or one big Cover.
+- **Three progress bars.** Wave, Simple, or a small Sun that travels along the horizon.
+- **Six clocks,** in 12-hour or 24-hour time, white or in the cover's colour.
+- **Lyrics.** In Cover style, tap the cover to turn it over. Off until you turn it on.
+- **Gestures.** Swipe the cover to skip, or hold it to open your music app.
+- **Message icons.** Small icons for new messages, never what they say. Off until you turn them on.
+- **Quick button.** Turn Afterglow on and off next to Wi-Fi and the torch.
+
+<p align="center"><img src="docs/clocks.png" alt="The six clocks: Stacked, Elegant, Half words, Tower, Numerals and Neon"></p>
+
+<p align="center"><sub>Pictures drawn with the app's own fonts and colours. The songs and covers are made up.</sub></p>
+
+## Install
+
+**[Download Afterglow.apk](https://github.com/vedantnichit11-droid/afterglow/releases/latest/download/Afterglow.apk)**, then open it on your phone.
+
+Afterglow isn't on Google Play. It needs access to notifications to see what is playing, and Play Protect often blocks apps from outside the store that ask for that. If it blocks Afterglow and you trust this app:
+
+1. Open the **Play Store** and tap your **profile picture**.
+2. Tap **Play Protect**, then the **settings icon**.
+3. Turn off app scanning.
+4. Install the APK.
+5. **Turn Play Protect back on straight away.** It protects your phone from harmful apps.
+
+Then open Afterglow. It shows you the two permissions it needs:
+
+| Permission | What for |
+|---|---|
+| Notification access | To see which song is playing and control it |
+| Appear on top (display over other apps) | To open by itself when the screen turns off |
+
+If Android says the notification setting is restricted, open **Settings → Apps → Afterglow**, tap **⋮** and choose **Allow restricted settings**.
+
+## Use
+
+Play a song and press the power button. Tap any black part to get to your lock screen.
+
+## Battery
+
+The lit screen is what uses power. These come from short test runs with music playing, on one phone, a Samsung Galaxy F16:
+
+| | Battery use an hour |
+|---|---|
+| Music only, screen off | about 1.5% |
+| Afterglow, **Auto off** on "Each song, 20 s" | about 2% |
+| Afterglow always showing | about 4 to 5% |
+
+To save the most, set **Settings → Auto off** to **Each song, 20 s**. It shows each new song for a moment, then goes dark.
+
+## Privacy
+
+- Afterglow goes online only for lyrics, and only while they are showing. It then sends the song's title, artist, album and length to [lrclib.net](https://lrclib.net).
+- It never reads what your notifications say, and it doesn't collect anything about you.
+
+## Build it yourself
+
+Afterglow is plain Java with no Gradle and no libraries to download. `build.ps1` calls the Android tools directly, on Windows with PowerShell 7. It looks for them in `android-toolchain` in your user folder:
+
+| Folder | Contents |
+|---|---|
+| `jdk\<any name>` | A JDK, 17 or newer |
+| `build-tools\android-16` | Android SDK Build Tools 36 |
+| `platform\android-36` | Android SDK Platform 36 |
+
+```powershell
+.\build.ps1            # builds build\afterglow.apk
+.\build.ps1 -Install   # also installs it on a phone connected by USB
+```
+
+The first build makes a debug key for you. A copy you build yourself installs next to the released one, as a separate app.
+
+## Credits
+
+- [Google Sans Flex](https://github.com/googlefonts/googlesans-flex), [Instrument Serif](https://github.com/Instrument/instrument-serif), [Anton](https://github.com/googlefonts/AntonFont) and Monoton, under the SIL Open Font License. The last three are changed: cut down to the characters the clocks use.
+- [Material Color Utilities](https://github.com/material-foundation/material-color-utilities) by Google, under the Apache License 2.0 (`src/hct`, `src/palettes`, `src/utils`).
+- Lyrics from [LRCLIB](https://lrclib.net).
+
+The licence texts are in [`assets`](assets) and in the app under **Settings → Open source licences**.
+
+© 2026 vedantnichit11-droid. The code is here to read and to build for yourself. Please ask before publishing or reusing it.

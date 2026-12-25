@@ -1,0 +1,426 @@
+package app.musicbox;
+
+import android.animation.ValueAnimator;
+import android.content.Context;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.Rect;
+import android.graphics.drawable.GradientDrawable;
+import android.text.TextUtils;
+import android.util.TypedValue;
+import android.view.Gravity;
+import android.view.MotionEvent;
+import android.view.View;
+import android.widget.FrameLayout;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+
+import java.util.Locale;
+
+/** The music box itself, used on the dark screen and, smaller, on the settings screen. */
+final class BoxView extends LinearLayout {
+    /** Filled with the cover's colour. */
+    static final int FILLED = 0;
+    /** Black with a coloured edge. */
+    static final int OUTLINED = 1;
+    /** Big cover, no box. */
+    static final int COVER = 2;
+    static final String[] STYLE_NAMES = {"Filled", "Outlined", "Cover"};
+
+    interface Controls {
+        void previous();
+        void playOrPause();
+        void next();
+        /** 0..1 */
+        void seek(float to);
+        /** Called whenever the colours change, many times during a fade. */
+        void colored(Scheme s);
+        /** The cover was turned over, or back. */
+        default void flipped(boolean toLyrics) {}
+        /** The cover was held. Returns whether there is a music app to open. */
+        default boolean openPlayer() { return false; }
+        /** The buttons went away, or came back. */
+        default void quieted(boolean quiet) {}
+    }
+
+    private final int style;
+    private final Controls controls;
+    private final float d = getResources().getDisplayMetrics().density;
+    private final GradientDrawable shape = new GradientDrawable();
+    private final Glow glow = new Glow(getResources());
+    private final LinearLayout top;
+    private final CoverView cover;
+    /** Holds the cover and, on its back, the lyrics. */
+    private final ArtView art;
+    private final LyricsView lyrics;
+    private final TextView title, artist, played, left;
+    private final WaveView line;
+    private final MorphButton prev, play, next;
+
+    private Scheme scheme;
+    private ValueAnimator fade;
+    private long length, at;
+    /** Of the cover, see setShaded. */
+    private static final float MOST_LIGHT = 0.3f;
+    private float shade = 1;
+    private boolean halo, playing, stateShown, shaded, calm, flipped, turnable;
+    /** Buttons hidden; a finger is down; this touch brought the buttons back; it must do nothing else. */
+    private boolean quiet, touched, woke, swallow;
+
+    BoxView(Context c, int style, boolean halo, Controls controls) {
+        super(c);
+        this.style = style;
+        this.halo = halo;
+        this.controls = controls;
+        boolean big = style == COVER;
+        setOrientation(VERTICAL);
+        setWillNotDraw(false); // the halo is drawn here even when there is no background
+        setClickable(true); // a near miss on a button must not close the box
+
+        title = text(big ? 22 : 18, Fonts.BOLD);
+        artist = text(big ? 16 : 14, Fonts.MEDIUM);
+        for (TextView t : new TextView[]{title, artist}) {
+            // Too long to fit: scroll through once, then rest.
+            t.setEllipsize(TextUtils.TruncateAt.MARQUEE);
+            t.setMarqueeRepeatLimit(1);
+            t.setHorizontalFadingEdgeEnabled(true);
+            t.setSelected(true);
+            // Always as tall as at full size, so a smaller title moves nothing.
+            t.setGravity(Gravity.CENTER_VERTICAL);
+            t.addOnLayoutChangeListener((v, l, tp, r, b, ol, ot, or, ob) -> { if (r - l != or - ol) t.post(this::fitNames); });
+        }
+        LinearLayout names = new LinearLayout(c);
+        names.setOrientation(VERTICAL);
+        names.addView(title, new LayoutParams(-1, height(title)));
+        names.addView(artist, new LayoutParams(-1, height(artist)));
+
+        cover = new CoverView(c, dp(big ? 32 : 18));
+        lyrics = new LyricsView(c, dp(32));
+        lyrics.setVisibility(INVISIBLE);
+        art = new ArtView(c, big, new ArtView.Gestures() {
+            @Override public void tapped() { if (turnable && !woke) flip(); }
+            @Override public boolean held() { return controls.openPlayer(); }
+            @Override public void swiped(boolean toNext) {
+                if (toNext) controls.next();
+                else controls.previous();
+            }
+            @Override public void scrolled(float dy) { if (flipped) lyrics.dragBy(dy); }
+            @Override public void entering() { cover.settle(); }
+        });
+        cover.setContentDescription("Album cover");
+        cover.setOnLongClickListener(v -> controls.openPlayer());
+        art.addView(cover, new FrameLayout.LayoutParams(-1, -1));
+        if (big) art.addView(lyrics, new FrameLayout.LayoutParams(-1, -1));
+        top = new LinearLayout(c);
+        // A swiped cover leaves its place, and while turning its near edge is a little taller than it.
+        top.setClipChildren(false);
+        setClipChildren(false);
+        setClipToPadding(false);
+        if (big) {
+            top.setOrientation(VERTICAL);
+            top.setGravity(Gravity.CENTER_HORIZONTAL);
+            title.setGravity(Gravity.CENTER);
+            artist.setGravity(Gravity.CENTER);
+            top.addView(art, new LayoutParams(dp(236), dp(236)));
+            art.setCameraDistance(12_000 * d);
+            LayoutParams namesLp = new LayoutParams(-1, -2);
+            namesLp.topMargin = dp(18);
+            top.addView(names, namesLp);
+        } else {
+            setPadding(dp(18), dp(18), dp(18), dp(18));
+            shape.setCornerRadius(dp(32));
+            setBackground(shape);
+            top.setGravity(Gravity.CENTER_VERTICAL);
+            LayoutParams coverLp = new LayoutParams(dp(68), dp(68));
+            coverLp.setMarginEnd(dp(14));
+            top.addView(art, coverLp);
+            top.addView(names, new LayoutParams(0, -2, 1));
+        }
+        addView(top, new LayoutParams(-1, -2));
+
+        played = text(12, Fonts.MEDIUM);
+        left = text(12, Fonts.MEDIUM);
+        line = new WaveView(c, (to, done) -> {
+            showTimes((long) (to * length));
+            if (done) controls.seek(to);
+        });
+        LayoutParams lineLp = new LayoutParams(-1, dp(34));
+        lineLp.topMargin = dp(6);
+        addView(line, lineLp);
+
+        LinearLayout times = new LinearLayout(c);
+        for (TextView t : new TextView[]{played, left}) t.setFontFeatureSettings("tnum");
+        left.setGravity(Gravity.END);
+        times.addView(played, new LayoutParams(0, -2, 1));
+        times.addView(left, new LayoutParams(0, -2, 1));
+        LayoutParams timesLp = new LayoutParams(-1, -2);
+        timesLp.topMargin = -dp(4);
+        addView(times, timesLp);
+
+        prev = new MorphButton(c, R.drawable.ic_prev, "Previous song", 28, controls::previous);
+        play = new MorphButton(c, R.drawable.ic_pause, "Pause", 20, controls::playOrPause);
+        next = new MorphButton(c, R.drawable.ic_next, "Next song", 28, controls::next);
+        LinearLayout row = new LinearLayout(c);
+        row.setGravity(Gravity.CENTER);
+        row.addView(prev, new LayoutParams(0, dp(56), 1));
+        LayoutParams playLp = new LayoutParams(0, dp(56), 1.7f);
+        playLp.setMargins(dp(8), 0, dp(8), 0);
+        row.addView(play, playLp);
+        row.addView(next, new LayoutParams(0, dp(56), 1));
+        LayoutParams rowLp = new LayoutParams(-1, -2);
+        rowLp.topMargin = dp(12);
+        addView(row, rowLp);
+    }
+
+    /** Lets a tap turn the cover over. Only the big cover has room for lyrics. */
+    void allowLyrics() {
+        if (style != COVER) return;
+        turnable = true;
+        cover.setOnClickListener(v -> flip());
+        lyrics.setOnClickListener(v -> flip());
+        cover.setContentDescription("Album cover, tap for lyrics");
+        lyrics.setContentDescription("Lyrics, tap for the album cover");
+    }
+
+    boolean isFlipped() { return flipped; }
+
+    void showLyrics(Lyrics l) { lyrics.show(l); }
+
+    void stopLyrics() { lyrics.stop(); }
+
+    private void flip() {
+        art.flip(flipped, () -> {
+            flipped = !flipped;
+            cover.setVisibility(flipped ? INVISIBLE : VISIBLE);
+            lyrics.setVisibility(flipped ? VISIBLE : INVISIBLE);
+            controls.flipped(flipped);
+        });
+    }
+
+    // ---- the quiet view ----
+
+    boolean isTouched() { return touched; }
+
+    boolean isQuiet() { return quiet; }
+
+    /** Fades everything but the song and its line. Nothing moves, so it can come back in place. */
+    void setQuiet(boolean on) {
+        if (quiet == on) return;
+        quiet = on;
+        if (!on) showTimes(at);
+        for (View v : new View[]{played, left, prev, next}) fade(v, !on);
+        fade(play, !on || !playing); // a paused song can always be started again
+        controls.quieted(on);
+    }
+
+    static void fade(View v, boolean in) { v.animate().alpha(in ? 1 : 0).setDuration(in ? 180 : 600); }
+
+    /** A touch on something hidden only brings it back. */
+    @Override public boolean dispatchTouchEvent(MotionEvent e) {
+        int action = e.getActionMasked();
+        if (action == MotionEvent.ACTION_DOWN) {
+            touched = true;
+            woke = quiet;
+            swallow = quiet && !isOn(art, e) && !isOn(line, e) && !(isOn(play, e) && !playing);
+            setQuiet(false);
+        } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+            touched = false;
+        }
+        return swallow || super.dispatchTouchEvent(e);
+    }
+
+    private boolean isOn(View v, MotionEvent e) {
+        Rect r = new Rect(0, 0, v.getWidth(), v.getHeight());
+        offsetDescendantRectToMyCoords(v, r);
+        return r.contains((int) e.getX(), (int) e.getY());
+    }
+
+    boolean isPainted() { return scheme != null; }
+
+    boolean hasCover() { return cover.cover() != null; }
+
+    boolean isShowing(String t) { return t != null && t.contentEquals(title.getText()); }
+
+    void show(Song song, boolean sample) {
+        String name = song.title != null ? song.title : sample ? "Your song here" : "Unknown song";
+        boolean another = !isShowing(name);
+        set(title, name);
+        set(artist, song.artist != null ? song.artist : sample ? "Artist" : "");
+        artist.setVisibility(artist.length() == 0 ? GONE : VISIBLE);
+        fitNames();
+        if (scheme != null && same(song.cover, cover.cover())) {
+            if (another) art.arrive(); // the next song of the same album
+            return;
+        }
+        cover.show(song.cover, scheme != null);
+        Scheme to = Scheme.of(song.cover, sample, style == FILLED);
+        glow.show(song.cover, to.outline, scheme != null);
+        if (shaded) setShaded(true); // the cover came late
+        fadeTo(to);
+        art.arrive();
+    }
+
+    /** Players hand over a new copy of the same cover every time. */
+    private static boolean same(Bitmap a, Bitmap b) { return a == b || a != null && b != null && a.sameAs(b); }
+
+    /** Of one line at its full size. */
+    private static int height(TextView t) {
+        t.setLayoutParams(new LayoutParams(-2, -2)); // a TextView can't be measured without
+        t.measure(MeasureSpec.UNSPECIFIED, MeasureSpec.UNSPECIFIED);
+        return t.getMeasuredHeight();
+    }
+
+    /** A long name gets up to a quarter smaller before it has to scroll. */
+    private void fitNames() {
+        fit(title, style == COVER ? 22 : 18);
+        fit(artist, style == COVER ? 16 : 14);
+    }
+
+    private void fit(TextView t, float most) {
+        int room = t.getWidth();
+        if (room == 0) return;
+        float now = t.getTextSize(), full = TypedValue.applyDimension(
+                TypedValue.COMPLEX_UNIT_SP, most, getResources().getDisplayMetrics());
+        float needed = t.getPaint().measureText(t.getText().toString()) * full / now + d;
+        float wanted = full * Math.max(0.75f, Math.min(1, room / needed));
+        if (Math.abs(wanted - now) > 0.5f) t.setTextSize(TypedValue.COMPLEX_UNIT_PX, wanted);
+    }
+
+    /** Scrolling a long name takes as much power as minutes of the slow wave, so it isn't done for every song. */
+    void setScrolling(boolean on) {
+        title.setSelected(on);
+        artist.setSelected(on);
+    }
+
+    /** Leaves unchanged text alone, so a long title doesn't start scrolling again. */
+    private static void set(TextView t, String s) {
+        if (!s.contentEquals(t.getText())) t.setText(s);
+    }
+
+    void setPlaying(boolean on) {
+        if (stateShown && playing == on) return; // players repeat themselves every few seconds
+        stateShown = true;
+        playing = on;
+        play.setImageResource(on ? R.drawable.ic_pause : R.drawable.ic_play);
+        play.setContentDescription(on ? "Pause" : "Play");
+        play.setCorner(on ? 20 : 28);
+        line.setWaving(on && !calm);
+        if (quiet) fade(play, !on);
+    }
+
+    /** Slows the wave down to save battery, while it still looks alive. */
+    void setSlow(boolean on) { line.setSlow(on); }
+
+    /**
+     * A white cover gives off seven times the light of a dark one, and light is what this kind of screen
+     * spends its power on. So bright covers get darker, and dark ones stay as they are.
+     */
+    void setShaded(boolean on) {
+        shaded = on;
+        Bitmap b = cover.cover();
+        float light = on && b != null ? Glow.light(b) : 0;
+        float to = light <= MOST_LIGHT ? 1 : Math.max(0.7f, (float) Math.pow(MOST_LIGHT / light, 1 / 2.2));
+        if (to == shade) return;
+        shade = to;
+        cover.animate().alpha(to).setDuration(on ? 1_500 : 180);
+    }
+
+    /** Stops the wave to save battery. */
+    void setCalm(boolean on) {
+        calm = on;
+        line.setWaving(playing && !calm);
+    }
+
+    /** @param speed 1 is normal, 0 when the song stands still */
+    void setTime(long at, long length, float speed) {
+        this.length = length;
+        if (line.isBusy()) return;
+        if (flipped) lyrics.setTime(at, speed);
+        if (length <= 0) line.setProgress(0, 0);
+        else line.setProgress(Math.max(0, Math.min(at, length)) / (float) length, speed / length);
+        this.at = at;
+        if (!quiet) showTimes(at); // hidden numbers would still cost a new picture every second
+    }
+
+    /** For pictures: a made-up song standing at its middle. */
+    void setStill() {
+        length = 210_000;
+        line.setStill(0.5f);
+        showTimes(length / 2);
+    }
+
+    private void showTimes(long at) {
+        int visibility = length > 0 ? VISIBLE : INVISIBLE;
+        played.setVisibility(visibility);
+        left.setVisibility(visibility);
+        long now = Math.max(0, Math.min(at, length)) / 1000;
+        set(played, clock(now));
+        set(left, "-" + clock(length / 1000 - now));
+    }
+
+    private static String clock(long s) {
+        return s < 3600 ? String.format(Locale.ROOT, "%d:%02d", s / 60, s % 60)
+                : String.format(Locale.ROOT, "%d:%02d:%02d", s / 3600, s / 60 % 60, s % 60);
+    }
+
+    void setSeekable(boolean on) { line.setSeekable(on); }
+
+    void setHalo(boolean on) {
+        halo = on;
+        invalidate();
+    }
+
+    private void fadeTo(Scheme to) {
+        if (fade != null) fade.cancel();
+        if (scheme == null) {
+            paint(to);
+            return;
+        }
+        Scheme from = scheme;
+        fade = ValueAnimator.ofFloat(0, 1);
+        fade.setDuration(450);
+        fade.addUpdateListener(a -> {
+            float f = (float) a.getAnimatedValue();
+            glow.setMix(f);
+            paint(Scheme.mix(from, to, f));
+        });
+        fade.start();
+    }
+
+    private void paint(Scheme s) {
+        scheme = s;
+        shape.setColor(s.container);
+        if (style == OUTLINED) shape.setStroke(dp(2), s.outline);
+        title.setTextColor(s.on);
+        artist.setTextColor(s.quiet);
+        played.setTextColor(s.quiet);
+        left.setTextColor(s.quiet);
+        line.setColors(s.active, s.track);
+        cover.setColors(style == FILLED ? s.tonal : s.track, s.active);
+        lyrics.setColors(s.tonal, s.active, s.quiet);
+        prev.setColors(s.tonal, s.active);
+        next.setColors(s.tonal, s.active);
+        play.setColors(s.accent, s.onAccent);
+        controls.colored(s);
+        invalidate();
+    }
+
+    /** The halo goes under everything, and past this view's edges. */
+    @Override public void draw(Canvas canvas) {
+        if (halo) {
+            if (style == COVER) glow.draw(canvas, getWidth() / 2f, top.getTop() + art.getTop() + art.getHeight() / 2f);
+            else glow.draw(canvas, getWidth() / 2f, getHeight() / 2f);
+        }
+        super.draw(canvas);
+    }
+
+    private TextView text(int sp, int weight) {
+        TextView t = new TextView(getContext());
+        t.setTextSize(sp);
+        t.setTypeface(Fonts.text(getContext(), weight));
+        t.setSingleLine(true);
+        return t;
+    }
+
+    private int dp(float v) { return Math.round(v * d); }
+}

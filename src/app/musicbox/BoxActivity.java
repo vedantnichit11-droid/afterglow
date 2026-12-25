@@ -1,0 +1,731 @@
+package app.musicbox;
+
+import android.app.Activity;
+import android.app.ActivityOptions;
+import android.app.KeyguardManager;
+import android.app.PendingIntent;
+import android.content.BroadcastReceiver;
+import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
+import android.content.res.Resources;
+import android.graphics.Color;
+import android.hardware.Sensor;
+import android.hardware.SensorEvent;
+import android.hardware.SensorEventListener;
+import android.hardware.SensorManager;
+import android.media.AudioManager;
+import android.media.MediaMetadata;
+import android.media.session.MediaController;
+import android.media.session.MediaSessionManager;
+import android.media.session.PlaybackState;
+import android.os.BatteryManager;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.PowerManager;
+import android.os.SystemClock;
+import android.provider.Settings;
+import android.util.Log;
+import android.view.Gravity;
+import android.view.MotionEvent;
+import android.view.View;
+import android.view.WindowInsets;
+import android.view.WindowInsetsController;
+import android.view.WindowManager;
+import android.view.accessibility.AccessibilityManager;
+import android.widget.FrameLayout;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+
+import java.util.List;
+import java.util.Random;
+
+/** Black screen with the music box. Shown over the lock screen. */
+public class BoxActivity extends Activity implements BoxView.Controls {
+    static final String EXTRA_PREVIEW = "preview";
+    /** Before the energy saver slows things down. */
+    private static final long SETTLE_AFTER_MS = 10_000;
+    private static final long PAUSED_DARK_MS = 120_000;
+    private static final long EACH_SONG_MS = 20_000;
+    private static final long DIM_AFTER_MS = 10_000, QUIET_AFTER_MS = 6_000;
+
+    private static BoxActivity current;
+
+    /**
+     * True if the box was up when the screen went off (its onStop can arrive before the screen-off
+     * broadcast). A preview doesn't count: the real box should follow it.
+     */
+    static boolean wasShowing() {
+        return current != null && !current.isFinishing() && !current.preview
+                && (current.visible || current.screenWentOff);
+    }
+
+    /** True if the box went dark by itself after showing a song, so it may come back with the next one. */
+    static boolean awaitsSong() {
+        return current != null && current.resting && !current.pausedDark
+                && Prefs.offAfter(current) == Prefs.EACH_SONG;
+    }
+
+    /** True once the box is open and drawn. */
+    static boolean isReady(boolean drawnOrNot) {
+        return current != null && !current.isFinishing() && (current.drawn || drawnOrNot);
+    }
+
+    /** Lets the box turn the screen on the next time it is brought to the front. */
+    static void lightUp() {
+        if (current != null) current.setTurnScreenOn(true);
+    }
+
+    static void close() {
+        if (current != null) current.dismiss();
+    }
+
+    static void unlocked() {
+        if (current == null) return;
+        current.openNow(); // may come before word that the lock screen is gone
+        current.dismiss();
+    }
+
+    static void messagesChanged() {
+        if (current == null || !current.visible || current.icons == null) return;
+        // One message often comes as several changes in a row.
+        current.handler.removeCallbacks(current.showMessages);
+        current.handler.postDelayed(current.showMessages, 150);
+    }
+
+    static int boxWidth(Resources r) {
+        return Math.min(Math.round(r.getDisplayMetrics().widthPixels * 0.78f),
+                Math.round(360 * r.getDisplayMetrics().density));
+    }
+
+    static int clockTop(Resources r) { return Math.round(r.getDisplayMetrics().heightPixels * 0.07f); }
+
+    /** Space under the column that holds the box and the charging text. */
+    static int columnBottom(Resources r) { return Math.round(r.getDisplayMetrics().heightPixels * 0.09f); }
+
+    /** Between the box and the charging text. */
+    static final int CHARGING_GAP_DP = 32;
+    /** Least space between the clock and the music. */
+    static final int CLOCK_GAP_DP = 16;
+
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private final Random random = new Random();
+    private boolean preview, visible, screenWentOff;
+    /** Gone dark by itself. */
+    private boolean resting, swallow;
+    /** What the moment asks for, of the brightness chosen in the settings; and what the room's light asks for. */
+    private float share = 1, room = 1;
+    private MediaController controller;
+    /** The song whose lyrics are shown or being looked for. */
+    private String lyricsOf;
+    private MediaSessionManager sessionManager;
+    private PowerManager.WakeLock pocket;
+    /** The music app or a message, waiting for the phone to be unlocked. */
+    private PendingIntent opening;
+    /** The message's notification, if it goes away once opened. */
+    private String openingKey;
+
+    private BoxView box;
+    private LinearLayout column;
+    private ClockView clock;
+    /** Null while turned off. */
+    private MessageIcons icons;
+    private int driftX, driftY, iconsTop;
+    private TextView charging;
+    private View curtain;
+    private volatile boolean drawn;
+
+    private final MediaController.Callback mediaCallback = new MediaController.Callback() {
+        @Override public void onMetadataChanged(MediaMetadata m) { showSong(false); }
+        @Override public void onPlaybackStateChanged(PlaybackState s) { showState(); }
+        @Override public void onSessionDestroyed() { pickSession(); }
+    };
+
+    private final MediaSessionManager.OnActiveSessionsChangedListener sessionsChanged = list -> pickSession();
+
+    private final BroadcastReceiver battery = new BroadcastReceiver() {
+        @Override public void onReceive(Context c, Intent i) { showBattery(i); }
+    };
+
+    private final Runnable tick = new Runnable() {
+        @Override public void run() {
+            showProgress();
+            // With the numbers hidden, the line finds its own way.
+            handler.postDelayed(this, box.isQuiet() && !box.isFlipped() ? 10_000 : 1_000);
+        }
+    };
+
+    /** Moves everything a few pixels each minute so nothing burns in. */
+    private final Runnable drift = new Runnable() {
+        @Override public void run() {
+            driftX = dp(random.nextInt(13) - 6);
+            driftY = dp(random.nextInt(25) - 12);
+            for (View v : new View[]{column, clock}) {
+                v.setTranslationX(driftX);
+                v.setTranslationY(driftY);
+            }
+            placeIcons();
+            handler.postDelayed(this, 60_000);
+        }
+    };
+
+    /** Leaves only the song. A screen reader needs the buttons to stay. */
+    private final Runnable hush = new Runnable() {
+        @Override public void run() {
+            if (getSystemService(AccessibilityManager.class).isTouchExplorationEnabled()) return;
+            if (box.isTouched()) handler.postDelayed(this, QUIET_AFTER_MS);
+            else box.setQuiet(true);
+        }
+    };
+
+    /** Nobody has touched it for a while: the wave drifts, and the screen gets a little darker. */
+    private final Runnable settle = () -> {
+        if (!isSaving()) return;
+        box.setSlow(true);
+        box.setShaded(true);
+        setBrightness(Math.min(share, 0.75f));
+    };
+
+    /** The box only ever gets darker than chosen, never brighter. */
+    private final SensorEventListener light = new SensorEventListener() {
+        @Override public void onSensorChanged(SensorEvent e) {
+            float lux = e.values[0];
+            // Once dark, it takes clearly more light to count as bright again, or it would flicker.
+            float wanted = lux < (room < 0.5f ? 8 : 4) ? 0.45f : lux < (room < 1 ? 60 : 35) ? 0.7f : 1;
+            if (wanted == nextRoom) return; // already so, or about to be
+            handler.removeCallbacks(newRoom);
+            nextRoom = wanted;
+            if (wanted != room) handler.postDelayed(newRoom, 1_500); // a hand passing over it isn't a dark room
+        }
+        @Override public void onAccuracyChanged(Sensor s, int accuracy) {}
+    };
+    private float nextRoom = 1;
+    private final Runnable newRoom = () -> {
+        room = isSaving() ? nextRoom : 1;
+        setBrightness(share);
+    };
+
+    /** Someone rings, or a call starts: the call screen needs the place. */
+    private final AudioManager.OnModeChangedListener calls = mode -> {
+        if (mode != AudioManager.MODE_NORMAL && !preview) dismiss();
+    };
+
+    private final Runnable dim = () -> {
+        setBrightness(0.35f);
+        box.setCalm(true);
+    };
+    /**
+     * An app can't switch the screen off, but a black picture lights nothing on this kind of screen.
+     * With the keep-on flag gone, Android then switches it off after its usual timeout.
+     */
+    private final Runnable rest = new Runnable() {
+        @Override public void run() {
+            resting = true;
+            handler.removeCallbacks(dim);
+            handler.removeCallbacks(settle);
+            handler.removeCallbacks(tick);
+            box.setCalm(true);
+            box.stopLyrics();
+            getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            curtain.setAlpha(0);
+            curtain.setVisibility(View.VISIBLE);
+            curtain.animate().alpha(1).setDuration(800).withEndAction(() -> setBrightness(0));
+        }
+    };
+
+    /** Whoever is reading the lyrics isn't done yet. */
+    private final Runnable restAfterSong = new Runnable() {
+        @Override public void run() {
+            if (box.isFlipped() || box.isTouched()) handler.postDelayed(this, EACH_SONG_MS);
+            else if (!resting) rest.run();
+        }
+    };
+
+    private final Runnable showMessages = () -> {
+        List<MessageIcons.Message> list = MediaWatcher.messages();
+        icons.show(list.isEmpty() && preview ? MessageIcons.samples(this) : list);
+    };
+
+    /** Paused and left alone: goes dark, and comes back with the music. */
+    private boolean pausedDark;
+    private final Runnable restPaused = () -> {
+        if (!isSaving() || resting) return;
+        pausedDark = true;
+        rest.run();
+    };
+
+    private final Runnable stopWaitingForCover = () -> showSong(true);
+
+    @Override protected void onCreate(Bundle state) {
+        super.onCreate(state);
+        current = this;
+        preview = getIntent().getBooleanExtra(EXTRA_PREVIEW, false);
+        sessionManager = getSystemService(MediaSessionManager.class);
+
+        setBrightness(1);
+        // Nothing here moves fast enough to need more.
+        WindowManager.LayoutParams lp = getWindow().getAttributes();
+        lp.preferredRefreshRate = 60;
+        getWindow().setAttributes(lp);
+        setContentView(buildUi());
+        hideBars();
+        getWindow().getDecorView().getViewTreeObserver().registerFrameCommitCallback(() -> drawn = true);
+        // The screen was turned on again before we got here.
+        if (!preview && !MediaWatcher.waiting) dismiss();
+
+        PowerManager pm = getSystemService(PowerManager.class);
+        if (pm.isWakeLockLevelSupported(PowerManager.PROXIMITY_SCREEN_OFF_WAKE_LOCK)) {
+            pocket = pm.newWakeLock(PowerManager.PROXIMITY_SCREEN_OFF_WAKE_LOCK, "Afterglow:pocket");
+            pocket.setReferenceCounted(false);
+        }
+    }
+
+    @Override protected void onStart() {
+        super.onStart();
+        visible = true;
+        screenWentOff = false;
+        showBattery(registerReceiver(battery, new IntentFilter(Intent.ACTION_BATTERY_CHANGED)));
+        if (MediaWatcher.hasAccess(this)) {
+            sessionManager.addOnActiveSessionsChangedListener(sessionsChanged, MediaWatcher.component(this));
+        }
+        getSystemService(AudioManager.class).addOnModeChangedListener(getMainExecutor(), calls);
+        SensorManager sensors = getSystemService(SensorManager.class);
+        Sensor s = sensors.getDefaultSensor(Sensor.TYPE_LIGHT);
+        nextRoom = room; // a change that was waiting is gone
+        if (s != null && isSaving()) sensors.registerListener(light, s, SensorManager.SENSOR_DELAY_NORMAL, 1_000_000, handler);
+        pickSession();
+        if (icons != null) showMessages.run();
+        handler.post(tick);
+        handler.postDelayed(drift, 60_000);
+        stir();
+    }
+
+    @Override protected void onResume() {
+        super.onResume();
+        if (pocket != null && !preview) pocket.acquire();
+    }
+
+    @Override protected void onPause() {
+        if (pocket != null && pocket.isHeld()) pocket.release(PowerManager.RELEASE_FLAG_WAIT_FOR_NO_PROXIMITY);
+        super.onPause();
+    }
+
+    @Override protected void onStop() {
+        super.onStop();
+        visible = false;
+        handler.removeCallbacksAndMessages(null);
+        box.stopLyrics();
+        unregisterReceiver(battery);
+        getSystemService(AudioManager.class).removeOnModeChangedListener(calls);
+        getSystemService(SensorManager.class).unregisterListener(light);
+        sessionManager.removeOnActiveSessionsChangedListener(sessionsChanged);
+        follow(null);
+        if (isFinishing()) return;
+        PowerManager pm = getSystemService(PowerManager.class);
+        if (!pm.isInteractive()) {
+            screenWentOff = true; // MediaWatcher closes us
+            return;
+        }
+        // Either left with a swipe, or a leftover stop from the phone falling asleep just before
+        // we lit it. In the second case Android starts us again right away.
+        handler.postDelayed(() -> {
+            // Behind the unlock screen, the box waits to see how that ends.
+            if (!visible && pm.isInteractive() && opening == null) dismiss();
+        }, 700);
+    }
+
+    @Override protected void onDestroy() {
+        if (current == this) current = null;
+        super.onDestroy();
+    }
+
+    @Override public void onWindowFocusChanged(boolean focused) {
+        super.onWindowFocusChanged(focused);
+        if (focused) hideBars();
+    }
+
+    /** The first touch after going dark only brings the box back, so it can't skip a song by accident. */
+    @Override public boolean dispatchTouchEvent(MotionEvent e) {
+        if (e.getActionMasked() == MotionEvent.ACTION_DOWN) {
+            swallow = resting;
+            opening = null; // back on the box, so the phone wasn't unlocked
+            openingKey = null;
+        }
+        if (!swallow) return super.dispatchTouchEvent(e);
+        if (resting) stir();
+        return true;
+    }
+
+    @Override public void onUserInteraction() {
+        super.onUserInteraction();
+        stir();
+    }
+
+    private void dismiss() {
+        if (!isFinishing()) finish();
+    }
+
+    private void hideBars() {
+        WindowInsetsController c = getWindow().getInsetsController();
+        if (c == null) return;
+        c.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+        c.hide(WindowInsets.Type.systemBars());
+    }
+
+    /** On opening and on every touch: full brightness, and the timers start over. */
+    void stir() {
+        handler.removeCallbacks(dim);
+        handler.removeCallbacks(rest);
+        handler.removeCallbacks(hush);
+        handler.postDelayed(hush, QUIET_AFTER_MS);
+        handler.removeCallbacks(restPaused);
+        box.setScrolling(true);
+        if (resting) {
+            resting = false;
+            pausedDark = false;
+            box.setQuiet(false);
+            curtain.animate().cancel();
+            curtain.setVisibility(View.GONE);
+            handler.removeCallbacks(tick);
+            handler.post(tick);
+            showState();
+        }
+        setBrightness(1);
+        box.setCalm(false);
+        liven();
+        if (!preview && controller != null && !MediaWatcher.isPlaying(controller.getPlaybackState())) {
+            handler.postDelayed(restPaused, PAUSED_DARK_MS);
+        }
+        if (Prefs.is(this, Prefs.DIM)) handler.postDelayed(dim, DIM_AFTER_MS);
+        int minutes = Prefs.offAfter(this);
+        if (minutes > 0 && !preview) handler.postDelayed(rest, minutes * 60_000L);
+        handler.removeCallbacks(restAfterSong);
+        if (minutes == Prefs.EACH_SONG && !preview) handler.postDelayed(restAfterSong, EACH_SONG_MS);
+    }
+
+    /** Full speed for a moment, after a touch or with a new song. */
+    private void liven() {
+        handler.removeCallbacks(settle);
+        box.setSlow(false);
+        box.setShaded(false);
+        handler.postDelayed(settle, SETTLE_AFTER_MS);
+    }
+
+    /** The phone's own battery saver asks for the same. */
+    private boolean isSaving() {
+        return Prefs.is(this, Prefs.SAVER) || getSystemService(PowerManager.class).isPowerSaveMode();
+    }
+
+    private void setBrightness(float share) {
+        this.share = share;
+        float wanted = Math.max(0.01f, Prefs.brightness(Prefs.level(this)) * share * (isSaving() ? room : 1));
+        WindowManager.LayoutParams lp = getWindow().getAttributes();
+        if (lp.screenBrightness == wanted) return;
+        lp.screenBrightness = wanted;
+        getWindow().setAttributes(lp);
+    }
+
+    // ---- buttons ----
+
+    @Override public void previous() {
+        if (controller != null) controller.getTransportControls().skipToPrevious();
+    }
+
+    @Override public void playOrPause() {
+        if (controller == null) return;
+        if (MediaWatcher.isPlaying(controller.getPlaybackState())) controller.getTransportControls().pause();
+        else controller.getTransportControls().play();
+    }
+
+    @Override public void next() {
+        if (controller != null) controller.getTransportControls().skipToNext();
+    }
+
+    @Override public void seek(float to) {
+        if (controller != null) controller.getTransportControls().seekTo((long) (to * length()));
+    }
+
+    @Override public void quieted(boolean quiet) {
+        BoxView.fade(charging, !quiet);
+        if (quiet) return;
+        handler.removeCallbacks(tick);
+        handler.post(tick);
+    }
+
+    @Override public boolean openPlayer() {
+        PendingIntent app = controller == null ? null : MediaWatcher.playerApp(controller);
+        if (app == null) return false;
+        open(app, null);
+        return true;
+    }
+
+    private void openMessage(MessageIcons.Message m) {
+        if (m.open != null) open(m.open, m.clears ? m.key : null);
+        else if (!preview) dismiss(); // nothing to open: the lock screen has the rest
+    }
+
+    /** Asks to unlock the phone first. */
+    private void open(PendingIntent app, String key) {
+        opening = app;
+        openingKey = key;
+        KeyguardManager km = getSystemService(KeyguardManager.class);
+        if (!km.isKeyguardLocked()) {
+            openNow();
+            return;
+        }
+        km.requestDismissKeyguard(this, new KeyguardManager.KeyguardDismissCallback() {
+            @Override public void onDismissSucceeded() { openNow(); }
+            @Override public void onDismissCancelled() { stayHere(); }
+            @Override public void onDismissError() { stayHere(); }
+        });
+    }
+
+    private void stayHere() {
+        opening = null;
+        openingKey = null;
+        // Android brings the box back by itself; if it doesn't, it isn't wanted any more.
+        handler.postDelayed(() -> {
+            if (!visible && getSystemService(PowerManager.class).isInteractive()) dismiss();
+        }, 700);
+    }
+
+    @SuppressWarnings("deprecation") // the only mode Android 14 and 15 know
+    private void openNow() {
+        PendingIntent app = opening;
+        String key = openingKey;
+        opening = null;
+        openingKey = null;
+        if (app == null) return;
+        ActivityOptions o = ActivityOptions.makeBasic();
+        if (Build.VERSION.SDK_INT >= 36) {
+            o.setPendingIntentBackgroundActivityStartMode(ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOW_ALWAYS);
+        } else if (Build.VERSION.SDK_INT >= 34) {
+            o.setPendingIntentBackgroundActivityStartMode(ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED);
+        }
+        try {
+            app.send(this, 0, null, null, null, null, o.toBundle());
+            if (key != null) MediaWatcher.clear(key);
+        } catch (PendingIntent.CanceledException e) {
+            Log.w("Afterglow", "it can't be opened any more", e);
+        }
+    }
+
+    @Override public void colored(Scheme s) {
+        if (clock == null || !Prefs.is(this, Prefs.TINT)) return;
+        clock.setColor(s.bright);
+        if (icons != null) icons.setColor(s.bright);
+    }
+
+    @Override public void flipped(boolean toLyrics) {
+        if (toLyrics) findLyrics(Song.of(controller));
+        else box.stopLyrics();
+        showState(); // reading keeps the screen on
+    }
+
+    /** Asks only while the lyrics side is up, so songs nobody turns over are never sent anywhere. */
+    private void findLyrics(Song song) {
+        String key = song.key();
+        if (!key.equals(lyricsOf)) {
+            lyricsOf = key;
+            box.showLyrics(Lyrics.message("Finding lyrics\u2026"));
+            Lyrics.find(this, song, found -> {
+                if (!key.equals(lyricsOf) || isFinishing()) return;
+                box.showLyrics(found);
+                if (found.failed) lyricsOf = null; // try again on the next turn
+            });
+        }
+        showProgress();
+    }
+
+    // ---- what's playing ----
+
+    private void pickSession() {
+        MediaController playing = MediaWatcher.playing(this);
+        if (playing != null) {
+            follow(playing);
+        } else {
+            // Stay on the paused player as long as it exists, so play still works.
+            boolean alive = false;
+            for (MediaController m : MediaWatcher.sessions(this)) alive |= isCurrent(m);
+            if (!alive) follow(MediaWatcher.current(this));
+        }
+        if (controller == null && !preview) {
+            dismiss();
+            return;
+        }
+        showSong(false);
+        showState();
+    }
+
+    private boolean isCurrent(MediaController m) {
+        return controller != null && m.getSessionToken().equals(controller.getSessionToken());
+    }
+
+    private void follow(MediaController m) {
+        if (m != null && isCurrent(m)) return;
+        if (controller != null) controller.unregisterCallback(mediaCallback);
+        controller = m;
+        if (m != null) m.registerCallback(mediaCallback, handler);
+    }
+
+    private void showSong(boolean ready) {
+        Song song = Song.of(controller);
+        // After a skip, players send the new title first and its cover a moment later. Keep the last
+        // song up until both are here, so the box changes once instead of flickering.
+        if (!ready && controller != null && box.isPainted() && box.hasCover() && !song.coverIsSure) {
+            if (!box.isShowing(song.title) && !handler.hasCallbacks(stopWaitingForCover)) {
+                handler.postDelayed(stopWaitingForCover, 1_000);
+            }
+            return;
+        }
+        handler.removeCallbacks(stopWaitingForCover);
+        if (box.isPainted() && !box.isShowing(song.title)) {
+            // Dark, but the screen isn't off yet.
+            if (awaitsSong()) stir();
+            if (!resting) {
+                if (isSaving()) box.setScrolling(false);
+                liven();
+                if (handler.hasCallbacks(restAfterSong)) {
+                    handler.removeCallbacks(restAfterSong);
+                    handler.postDelayed(restAfterSong, EACH_SONG_MS);
+                }
+            }
+        }
+        box.show(song, controller == null);
+        if (box.isFlipped()) findLyrics(song);
+        showProgress();
+    }
+
+    private void showState() {
+        PlaybackState s = controller == null ? null : controller.getPlaybackState();
+        boolean playing = MediaWatcher.isPlaying(s);
+        box.setPlaying(playing || controller == null);
+        box.setSeekable(s != null && (s.getActions() & PlaybackState.ACTION_SEEK_TO) != 0 && length() > 0);
+        // When paused, the box stays up until the phone's own screen timeout.
+        if (playing && !resting && holdsScreen()) getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        if (playing) {
+            handler.removeCallbacks(restPaused);
+            if (resting && pausedDark) stir();
+        } else if (!resting && !preview && !handler.hasCallbacks(restPaused)) {
+            handler.postDelayed(restPaused, PAUSED_DARK_MS);
+        }
+        showProgress();
+    }
+
+    /**
+     * Letting go of the screen starts Android's whole timeout, so with a look at each song the box doesn't hold it
+     * at all, unless the timeout would cut that look short or someone is reading the lyrics.
+     */
+    private boolean holdsScreen() {
+        return preview || Prefs.offAfter(this) != Prefs.EACH_SONG || box.isFlipped()
+                || Settings.System.getInt(getContentResolver(), Settings.System.SCREEN_OFF_TIMEOUT, 30_000)
+                        < EACH_SONG_MS + 2_000;
+    }
+
+    private long length() {
+        MediaMetadata m = controller == null ? null : controller.getMetadata();
+        return m == null ? 0 : m.getLong(MediaMetadata.METADATA_KEY_DURATION);
+    }
+
+    private void showProgress() {
+        if (controller == null) {
+            box.setTime(preview ? 84_000 : 0, preview ? 210_000 : 0, 0);
+            return;
+        }
+        PlaybackState s = controller.getPlaybackState();
+        long length = length();
+        if (s == null || length <= 0) {
+            box.setTime(0, 0, 0);
+            return;
+        }
+        long at = s.getPosition();
+        float speed = s.getState() == PlaybackState.STATE_PLAYING ? s.getPlaybackSpeed() : 0;
+        if (speed != 0) {
+            at += (long) ((SystemClock.elapsedRealtime() - s.getLastPositionUpdateTime()) * speed);
+        }
+        box.setTime(at, length, speed);
+    }
+
+    private void showBattery(Intent i) {
+        if (i == null) return;
+        boolean plugged = i.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0;
+        int level = i.getIntExtra(BatteryManager.EXTRA_LEVEL, 0);
+        int scale = Math.max(1, i.getIntExtra(BatteryManager.EXTRA_SCALE, 100));
+        int percent = Math.round(100f * level / scale);
+        charging.setText(percent >= 100 ? "Fully charged" : "Charging at " + percent + "%");
+        charging.setVisibility(plugged ? View.VISIBLE : View.INVISIBLE);
+    }
+
+    // ---- looks ----
+
+    private View buildUi() {
+        FrameLayout root = new FrameLayout(this);
+        root.setBackgroundColor(Color.BLACK);
+        root.setContentDescription("Close Afterglow");
+        root.setOnClickListener(v -> dismiss());
+
+        box = new BoxView(this, Prefs.style(this), Prefs.is(this, Prefs.HALO), this);
+        if (Prefs.is(this, Prefs.LYRICS)) box.allowLyrics();
+
+        charging = new TextView(this);
+        charging.setTextSize(14);
+        charging.setTypeface(Fonts.text(this, Fonts.MEDIUM));
+        charging.setTextColor(0xFFAEA9B1);
+        charging.setGravity(Gravity.CENTER);
+
+        column = new LinearLayout(this);
+        column.setOrientation(LinearLayout.VERTICAL);
+        column.addView(box, new LinearLayout.LayoutParams(-1, -2));
+        LinearLayout.LayoutParams chargingLp = new LinearLayout.LayoutParams(-1, -2);
+        chargingLp.topMargin = dp(CHARGING_GAP_DP);
+        column.addView(charging, chargingLp);
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
+                boxWidth(getResources()), -2, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+        lp.bottomMargin = columnBottom(getResources());
+        root.addView(column, lp);
+
+        // The halo is wider than the box.
+        root.setClipChildren(false);
+        column.setClipChildren(false);
+
+        clock = new ClockView(this, Prefs.face(this), Prefs.style(this) == BoxView.COVER);
+        clock.setVisibility(Prefs.is(this, Prefs.CLOCK) ? View.VISIBLE : View.GONE);
+        FrameLayout.LayoutParams clockLp = new FrameLayout.LayoutParams(-1, -2, Gravity.TOP);
+        clockLp.topMargin = clockTop(getResources());
+        root.addView(clock, clockLp);
+        if (MessageIcons.wanted(this)) {
+            // On its own, so an icon coming or going moves nothing else.
+            icons = new MessageIcons(this, this::openMessage);
+            FrameLayout.LayoutParams iconsLp = new FrameLayout.LayoutParams(-1, -2, Gravity.TOP);
+            iconsLp.topMargin = clockTop(getResources());
+            root.addView(icons, iconsLp);
+        }
+        root.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
+            float scale = clock.fit(column.getTop() - clock.getTop() - dp(CLOCK_GAP_DP)
+                    - (icons == null ? 0 : dp(MessageIcons.SPACE_DP)));
+            clock.setPivotX(clock.getWidth() / 2f);
+            clock.setPivotY(0);
+            clock.setScaleX(scale);
+            clock.setScaleY(scale);
+            iconsTop = Math.round(clock.getHeight() * scale) + dp(MessageIcons.OFFSET_DP);
+            placeIcons();
+        });
+
+        curtain = new View(this);
+        curtain.setBackgroundColor(Color.BLACK);
+        curtain.setVisibility(View.GONE);
+        root.addView(curtain, new FrameLayout.LayoutParams(-1, -1));
+        return root;
+    }
+
+    private void placeIcons() {
+        if (icons == null) return;
+        icons.setTranslationX(driftX);
+        icons.setTranslationY(driftY + iconsTop);
+    }
+
+    private int dp(int v) { return Math.round(v * getResources().getDisplayMetrics().density); }
+}
