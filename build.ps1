@@ -14,8 +14,8 @@ $pass = 'pass:android'
 $apk = "$out\afterglow.apk"
 $rename = @()
 $manifest = "$PSScriptRoot\AndroidManifest.xml"
-$version = '3.11'
-$code = '22'
+$version = '3.13'
+$code = '25'
 $sources = @("$PSScriptRoot\src", "$out\gen")
 if ($Friends -or $Test) {
     $key = "$env:USERPROFILE\afterglow-keys\afterglow-friends.jks"

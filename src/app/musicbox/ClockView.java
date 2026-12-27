@@ -18,16 +18,18 @@ import java.util.ArrayList;
 import java.util.Calendar;
 import java.util.List;
 
-/** The clock above the music, in one of six faces. */
+/** The clock above the music, in one of seven faces. */
 final class ClockView extends LinearLayout {
     static final int PLAIN = 0xFFE6E1E5;
 
-    static final int STACKED = 0, ELEGANT = 1, HALF_WORDS = 2, TOWER = 3, NUMERALS = 4, NEON = 5;
-    static final String[] NAMES = {"Stacked", "Elegant", "Half words", "Tower", "Numerals", "Neon"};
+    static final int STACKED = 0, ELEGANT = 1, HALF_WORDS = 2, TOWER = 3, NUMERALS = 4, NEON = 5, SLENDER = 6;
+    static final String[] NAMES = {"Stacked", "Elegant", "Half words", "Tower", "Numerals", "Neon", "Slender"};
+    /** Light of the whole screen compared with Elegant, measured over six albums. */
+    static final float[] LIGHT = {1.23f, 1, 1, 1.17f, 0.93f, 1.06f, 1.12f};
     /** Leaves room for the big album cover below. */
-    private static final float[] SMALL = {0.6f, 0.89f, 0.66f, 0.6f, 0.72f, 0.89f};
+    private static final float[] SMALL = {0.6f, 0.89f, 0.66f, 0.6f, 0.72f, 0.89f, 0.89f};
     /** Fits a tile of the settings screen. */
-    private static final float[] TINY = {0.16f, 0.29f, 0.21f, 0.175f, 0.21f, 0.28f};
+    private static final float[] TINY = {0.16f, 0.29f, 0.21f, 0.175f, 0.21f, 0.28f, 0.22f};
 
     /** Sizes below are for a screen this wide. */
     private static final float DESIGN_DP = 384;
@@ -85,6 +87,9 @@ final class ClockView extends LinearLayout {
                 break;
             case NEON:
                 time(Fonts.clock(c, "neon.ttf"), 92.4f, "h:mm", "HH:mm", 0);
+                break;
+            case SLENDER:
+                time(Fonts.clock(c, "slender.ttf"), 198, "h:mm", "HH:mm", 0);
                 break;
             default:
                 Typeface wide = Fonts.flex(c, "'wght' 900, 'wdth' 125, 'ROND' 100");

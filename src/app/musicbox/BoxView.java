@@ -25,7 +25,7 @@ final class BoxView extends LinearLayout {
     static final int OUTLINED = 1;
     /** Big cover, no box. */
     static final int COVER = 2;
-    static final String[] STYLE_NAMES = {"Filled", "Outlined", "Cover"};
+    static final String[] STYLE_NAMES = {"Filled", "Outlined", "Big cover"};
 
     interface Controls {
         void previous();
@@ -43,7 +43,7 @@ final class BoxView extends LinearLayout {
         default void quieted(boolean quiet) {}
     }
 
-    private final int style;
+    private final int style, buttons;
     private final Controls controls;
     private final float d = getResources().getDisplayMetrics().density;
     private final GradientDrawable shape = new GradientDrawable();
@@ -70,6 +70,7 @@ final class BoxView extends LinearLayout {
     BoxView(Context c, int style, boolean halo, Controls controls) {
         super(c);
         this.style = style;
+        buttons = Prefs.buttons(c);
         this.halo = halo;
         this.controls = controls;
         boolean big = style == COVER;
@@ -94,7 +95,8 @@ final class BoxView extends LinearLayout {
         names.addView(title, new LayoutParams(-1, height(title)));
         names.addView(artist, new LayoutParams(-1, height(artist)));
 
-        cover = new CoverView(c, dp(big ? 32 : 18));
+        cover = new CoverView(c, Prefs.cover(c), dp(big ? 32 : 18));
+        if (Prefs.is(c, Prefs.SPIN)) cover.letTurn();
         lyrics = new LyricsView(c, dp(32));
         lyrics.setVisibility(INVISIBLE);
         art = new ArtView(c, big, new ArtView.Gestures() {
@@ -157,19 +159,32 @@ final class BoxView extends LinearLayout {
         timesLp.topMargin = -dp(4);
         addView(times, timesLp);
 
-        prev = new MorphButton(c, R.drawable.ic_prev, "Previous song", 28, controls::previous);
-        play = new MorphButton(c, R.drawable.ic_pause, "Pause", 20, controls::playOrPause);
-        next = new MorphButton(c, R.drawable.ic_next, "Next song", 28, controls::next);
+        boolean icons = buttons == MorphButton.ICONS, scallop = buttons == MorphButton.SCALLOP;
+        int side = icons || scallop ? MorphButton.SIZE : MorphButton.CORNER;
+        float rest = side == MorphButton.SIZE ? 1 : 28, pressed = side == MorphButton.SIZE ? 0.88f : 10;
+        prev = new MorphButton(c, icons ? R.drawable.ic_rewind : R.drawable.ic_prev, "Previous song",
+                side, rest, pressed, icons ? 38 : 24, 56, controls::previous);
+        play = new MorphButton(c, R.drawable.ic_pause, "Pause",
+                scallop ? MorphButton.WAVES : side, playRest(true), scallop ? 0.3f : pressed,
+                icons ? 46 : scallop ? 32 : 24, scallop ? 72 : 56, controls::playOrPause);
+        next = new MorphButton(c, icons ? R.drawable.ic_forward : R.drawable.ic_next, "Next song",
+                side, rest, pressed, icons ? 38 : 24, 56, controls::next);
         LinearLayout row = new LinearLayout(c);
         row.setGravity(Gravity.CENTER);
-        row.addView(prev, new LayoutParams(0, dp(56), 1));
-        LayoutParams playLp = new LayoutParams(0, dp(56), 1.7f);
-        playLp.setMargins(dp(8), 0, dp(8), 0);
+        row.setClipChildren(false); // the scallop is taller than the row, so that nothing else moves for it
+        row.addView(prev, scallop ? new LayoutParams(dp(56), dp(56)) : new LayoutParams(0, dp(56), 1));
+        LayoutParams playLp = scallop ? new LayoutParams(dp(72), dp(72)) : new LayoutParams(0, dp(56), 1.7f);
+        playLp.setMargins(dp(scallop ? 30 : 8), 0, dp(scallop ? 30 : 8), 0);
         row.addView(play, playLp);
-        row.addView(next, new LayoutParams(0, dp(56), 1));
-        LayoutParams rowLp = new LayoutParams(-1, -2);
+        row.addView(next, scallop ? new LayoutParams(dp(56), dp(56)) : new LayoutParams(0, dp(56), 1));
+        LayoutParams rowLp = new LayoutParams(-1, dp(56));
         rowLp.topMargin = dp(12);
         addView(row, rowLp);
+    }
+
+    /** What the play button looks like when nobody presses it. See MorphButton. */
+    private float playRest(boolean playing) {
+        return buttons == MorphButton.ICONS ? 1 : buttons == MorphButton.SCALLOP ? playing ? 1 : 0 : playing ? 20 : 28;
     }
 
     /** Lets a tap turn the cover over. Only the big cover has room for lyrics. */
@@ -229,10 +244,26 @@ final class BoxView extends LinearLayout {
         return swallow || super.dispatchTouchEvent(e);
     }
 
-    private boolean isOn(View v, MotionEvent e) {
+    private boolean isOn(View v, MotionEvent e) { return placeOf(v).contains((int) e.getX(), (int) e.getY()); }
+
+    private Rect placeOf(View v) {
         Rect r = new Rect(0, 0, v.getWidth(), v.getHeight());
         offsetDescendantRectToMyCoords(v, r);
-        return r.contains((int) e.getX(), (int) e.getY());
+        return r;
+    }
+
+    /** Whether up and down on this place is free: not on the bar and buttons, nor on lyrics, which scroll. */
+    boolean isFreeAt(float x, float y) {
+        if (x < 0 || y < 0 || x >= getWidth() || y >= getHeight()) return true;
+        int part = partAt(x, y);
+        return part != CONTROLS && !(part == ART && flipped);
+    }
+
+    /** What is at a place in this box, for the settings screen. */
+    static final int NAMES = 0, ART = 1, CONTROLS = 2;
+
+    int partAt(float x, float y) {
+        return y >= placeOf(line).top ? CONTROLS : placeOf(art).contains((int) x, (int) y) ? ART : NAMES;
     }
 
     boolean isPainted() { return scheme != null; }
@@ -245,6 +276,7 @@ final class BoxView extends LinearLayout {
         String name = song.title != null ? song.title : sample ? "Your song here" : "Unknown song";
         boolean another = !isShowing(name);
         set(title, name);
+        line.setSong(name.hashCode());
         set(artist, song.artist != null ? song.artist : sample ? "Artist" : "");
         artist.setVisibility(artist.length() == 0 ? GONE : VISIBLE);
         fitNames();
@@ -303,13 +335,21 @@ final class BoxView extends LinearLayout {
         playing = on;
         play.setImageResource(on ? R.drawable.ic_pause : R.drawable.ic_play);
         play.setContentDescription(on ? "Pause" : "Play");
-        play.setCorner(on ? 20 : 28);
-        line.setWaving(on && !calm);
+        play.setRest(playRest(on));
+        move();
         if (quiet) fade(play, !on);
     }
 
-    /** Slows the wave down to save battery, while it still looks alive. */
-    void setSlow(boolean on) { line.setSlow(on); }
+    /** Slows the wave and the CD down to save battery, while they still look alive. */
+    void setSlow(boolean on) {
+        line.setSlow(on);
+        cover.setSlow(on);
+    }
+
+    private void move() {
+        line.setWaving(playing && !calm);
+        cover.setSpinning(playing && !calm);
+    }
 
     /**
      * A white cover gives off seven times the light of a dark one, and light is what this kind of screen
@@ -325,10 +365,10 @@ final class BoxView extends LinearLayout {
         cover.animate().alpha(to).setDuration(on ? 1_500 : 180);
     }
 
-    /** Stops the wave to save battery. */
+    /** Stops the wave and the CD to save battery. */
     void setCalm(boolean on) {
         calm = on;
-        line.setWaving(playing && !calm);
+        move();
     }
 
     /** @param speed 1 is normal, 0 when the song stands still */
@@ -395,12 +435,13 @@ final class BoxView extends LinearLayout {
         artist.setTextColor(s.quiet);
         played.setTextColor(s.quiet);
         left.setTextColor(s.quiet);
-        line.setColors(s.active, s.track);
+        line.setColors(s.active, s.track, s.on, s.first, s.second, s.third);
         cover.setColors(style == FILLED ? s.tonal : s.track, s.active);
         lyrics.setColors(s.tonal, s.active, s.quiet);
-        prev.setColors(s.tonal, s.active);
-        next.setColors(s.tonal, s.active);
-        play.setColors(s.accent, s.onAccent);
+        boolean icons = buttons == MorphButton.ICONS;
+        prev.setColors(icons ? 0 : s.tonal, icons ? s.on : s.active);
+        next.setColors(icons ? 0 : s.tonal, icons ? s.on : s.active);
+        play.setColors(icons ? 0 : s.accent, icons ? s.on : s.onAccent);
         controls.colored(s);
         invalidate();
     }

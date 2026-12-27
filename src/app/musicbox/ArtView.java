@@ -53,6 +53,7 @@ final class ArtView extends FrameLayout {
     ArtView(Context c, boolean big, Gestures gestures) {
         super(c);
         this.gestures = gestures;
+        setClipChildren(false); // some covers cast a light
         out = (big ? 170 : 24) * d;
         follow = big ? 1 : 0.33f;
         enough = (big ? 64 : 36) * d;
@@ -81,6 +82,12 @@ final class ArtView extends FrameLayout {
         });
         // Otherwise the second of two quick taps is taken for a double tap, and does nothing.
         touch.setOnDoubleTapListener(null);
+    }
+
+    /** Only the lyrics are more than one picture. See CoverView. */
+    @Override public boolean hasOverlappingRendering() {
+        if (((CoverView) getChildAt(0)).hasOverlappingRendering()) return true;
+        return getChildCount() > 1 && getChildAt(1).getVisibility() == VISIBLE;
     }
 
     // ---- touch ----
