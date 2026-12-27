@@ -2,7 +2,6 @@ package app.musicbox;
 
 import android.graphics.Bitmap;
 import android.graphics.BitmapShader;
-import android.graphics.BlendMode;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.ColorMatrix;
@@ -170,9 +169,14 @@ final class CoverArt {
 
     // ---- CD ----
 
-    private static void drawDisc(Canvas canvas, float size, float u, Paint paint) {
-        float mid = size / 2;
-        // Two beams of light, as on a real disc.
+    private static final float HUB = 0.14f;
+
+    /** The light on a CD. It stays where it is while the disc turns, so it is a picture of its own. */
+    static Bitmap shine(int size) {
+        Bitmap out = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
+        out.setHasMipMap(true);
+        float mid = size / 2f, hub = HUB * size;
+        // Two beams, as on a real disc.
         float[] at = {0, 20, 44, 80, 195, 225, 260, 360}, white = {0, 0, 0.5f, 0, 0, 0.38f, 0, 0};
         int[] colors = new int[at.length];
         for (int i = 0; i < at.length; i++) {
@@ -183,14 +187,18 @@ final class CoverArt {
         Matrix up = new Matrix();
         up.setRotate(-90, mid, mid); // it starts on the right
         beams.setLocalMatrix(up);
+        Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
         paint.setShader(beams);
-        paint.setBlendMode(BlendMode.SCREEN);
-        canvas.drawCircle(mid, mid, mid, paint);
-        paint.setShader(null);
-        paint.setBlendMode(BlendMode.SRC_OVER);
+        paint.setStyle(Paint.Style.STROKE); // not over the hole
+        paint.setStrokeWidth(mid - hub);
+        new Canvas(out).drawCircle(mid, mid, (mid + hub) / 2, paint);
+        return out;
+    }
 
+    private static void drawDisc(Canvas canvas, float size, float u, Paint paint) {
+        float mid = size / 2;
         ring(canvas, mid, mid - 0.75f * u, 1.5f * u, white(0.4f), paint);
-        float hub = 0.14f * size;
+        float hub = HUB * size;
         paint.setStyle(Paint.Style.FILL);
         paint.setColor(0x9ECDD0D7);
         canvas.drawCircle(mid, mid, hub, paint);

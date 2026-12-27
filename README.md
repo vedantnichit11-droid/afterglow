@@ -20,13 +20,13 @@ It works with music apps that show the usual Android media controls. There are n
 
 - **Colours from the cover.** The controls and the soft glow behind them follow each song.
 - **Three styles.** Filled, Outlined, or one big Cover.
-- **Six covers.** Rounded, Soft scallop, Colour shadow, Glass edge, CD, or CD case.
+- **Six covers.** Rounded, Soft scallop, Colour shadow, Glass edge, CD, or CD case. The CD can spin while your music plays.
 - **Seven progress bars.** Wave, Simple, Material, Glass, Colours of the cover, a Waveform that is made up for each song, or a small Sun that travels along the horizon.
 - **Three kinds of buttons.** Pills, Just icons, or Scallop. The settings say when a style might use more battery, or less.
 - **Seven clocks,** in 12-hour or 24-hour time, white or in the cover's colour.
 - **Lyrics.** In Cover style, tap the cover to turn it over. Off until you turn it on.
 - **Lift to show.** Pick up your phone and your music is there. Off until you turn it on.
-- **Gestures.** Swipe the cover to skip, or hold it to open your music app. Pull down with two fingers to shut its eyes: the screen goes black until you touch it.
+- **Gestures.** Swipe the cover to skip, or hold it to open your music app. Slide up or down on the left for brightness, on the right for volume. Pull down with two fingers to shut its eyes: the screen goes black until you touch it.
 - **Message icons.** Small icons for new messages, never what they say. Off until you turn them on.
 - **Quick button.** Turn Afterglow on and off next to Wi-Fi and the torch.
 - **Updates in the app.** Afterglow tells you when there is a new version and what is in it.
@@ -75,7 +75,7 @@ The lit screen is what uses power. These come from short test runs with music pl
 | Afterglow, **Auto off** on "Each song, 20 s" | about 2% |
 | Afterglow always showing | about 4 to 5% |
 
-To save the most, set **Settings → Auto off** to **Each song, 20 s**. It shows each new song for a moment, then goes dark.
+To save the most, set **Settings → Auto off** to **Each song**. It shows each new song for a moment, then goes dark.
 
 ## Privacy
 

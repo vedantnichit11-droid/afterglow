@@ -8,15 +8,15 @@ final class Prefs {
     static final String ENABLED = "enabled", CLOCK = "clock", DIM = "dim", CHARGING_ONLY = "charging_only",
             HALO = "halo", TINT = "tint", TILE_ADDED = "tile_added", GUIDE_SEEN = "guide_seen", LYRICS = "lyrics",
             HOURS24 = "hours24", MESSAGES = "messages", SAVER = "saver",
-            LIFT = "lift";
+            LIFT = "lift", SPIN = "spin";
 
     private Prefs() {}
 
     private static SharedPreferences p(Context c) { return c.getSharedPreferences("box", Context.MODE_PRIVATE); }
 
-    /** Extras are off until chosen; the app itself, the halo and the energy saver start on. */
+    /** Extras are off until chosen; the app itself, the halo, the energy saver and the turning CD start on. */
     static boolean is(Context c, String key) {
-        return p(c).getBoolean(key, ENABLED.equals(key) || HALO.equals(key) || SAVER.equals(key));
+        return p(c).getBoolean(key, ENABLED.equals(key) || HALO.equals(key) || SAVER.equals(key) || SPIN.equals(key));
     }
     static void set(Context c, String key, boolean on) { p(c).edit().putBoolean(key, on).apply(); }
 
@@ -39,13 +39,9 @@ final class Prefs {
     /** Shows each song for a moment, with the screen off in between. */
     static final int EACH_SONG = -1;
     /** Minutes until the box goes dark by itself, 0 for never. */
-    private static final int[] OFF_AFTER = {0, EACH_SONG, 5, 15, 30};
+    static final int[] OFF_AFTER = {0, EACH_SONG, 5, 15, 30};
     static int offAfter(Context c) { return p(c).getInt("off_after", 0); }
-    static void nextOffAfter(Context c) {
-        int now = offAfter(c), i = 0;
-        while (i < OFF_AFTER.length - 1 && OFF_AFTER[i] != now) i++;
-        p(c).edit().putInt("off_after", OFF_AFTER[(i + 1) % OFF_AFTER.length]).apply();
-    }
+    static void setOffAfter(Context c, int v) { p(c).edit().putInt("off_after", v).apply(); }
 
     /** One of the ClockView faces. Not "face", which numbered the four clocks before 3.9. */
     static int face(Context c) { return p(c).getInt("clock_face", ClockView.STACKED); }

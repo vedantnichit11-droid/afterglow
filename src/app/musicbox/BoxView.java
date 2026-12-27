@@ -25,7 +25,7 @@ final class BoxView extends LinearLayout {
     static final int OUTLINED = 1;
     /** Big cover, no box. */
     static final int COVER = 2;
-    static final String[] STYLE_NAMES = {"Filled", "Outlined", "Cover"};
+    static final String[] STYLE_NAMES = {"Filled", "Outlined", "Big cover"};
 
     interface Controls {
         void previous();
@@ -96,6 +96,7 @@ final class BoxView extends LinearLayout {
         names.addView(artist, new LayoutParams(-1, height(artist)));
 
         cover = new CoverView(c, Prefs.cover(c), dp(big ? 32 : 18));
+        if (Prefs.is(c, Prefs.SPIN)) cover.letTurn();
         lyrics = new LyricsView(c, dp(32));
         lyrics.setVisibility(INVISIBLE);
         art = new ArtView(c, big, new ArtView.Gestures() {
@@ -243,10 +244,26 @@ final class BoxView extends LinearLayout {
         return swallow || super.dispatchTouchEvent(e);
     }
 
-    private boolean isOn(View v, MotionEvent e) {
+    private boolean isOn(View v, MotionEvent e) { return placeOf(v).contains((int) e.getX(), (int) e.getY()); }
+
+    private Rect placeOf(View v) {
         Rect r = new Rect(0, 0, v.getWidth(), v.getHeight());
         offsetDescendantRectToMyCoords(v, r);
-        return r.contains((int) e.getX(), (int) e.getY());
+        return r;
+    }
+
+    /** Whether up and down on this place is free: not on the bar and buttons, nor on lyrics, which scroll. */
+    boolean isFreeAt(float x, float y) {
+        if (x < 0 || y < 0 || x >= getWidth() || y >= getHeight()) return true;
+        int part = partAt(x, y);
+        return part != CONTROLS && !(part == ART && flipped);
+    }
+
+    /** What is at a place in this box, for the settings screen. */
+    static final int NAMES = 0, ART = 1, CONTROLS = 2;
+
+    int partAt(float x, float y) {
+        return y >= placeOf(line).top ? CONTROLS : placeOf(art).contains((int) x, (int) y) ? ART : NAMES;
     }
 
     boolean isPainted() { return scheme != null; }
@@ -319,12 +336,20 @@ final class BoxView extends LinearLayout {
         play.setImageResource(on ? R.drawable.ic_pause : R.drawable.ic_play);
         play.setContentDescription(on ? "Pause" : "Play");
         play.setRest(playRest(on));
-        line.setWaving(on && !calm);
+        move();
         if (quiet) fade(play, !on);
     }
 
-    /** Slows the wave down to save battery, while it still looks alive. */
-    void setSlow(boolean on) { line.setSlow(on); }
+    /** Slows the wave and the CD down to save battery, while they still look alive. */
+    void setSlow(boolean on) {
+        line.setSlow(on);
+        cover.setSlow(on);
+    }
+
+    private void move() {
+        line.setWaving(playing && !calm);
+        cover.setSpinning(playing && !calm);
+    }
 
     /**
      * A white cover gives off seven times the light of a dark one, and light is what this kind of screen
@@ -340,10 +365,10 @@ final class BoxView extends LinearLayout {
         cover.animate().alpha(to).setDuration(on ? 1_500 : 180);
     }
 
-    /** Stops the wave to save battery. */
+    /** Stops the wave and the CD to save battery. */
     void setCalm(boolean on) {
         calm = on;
-        line.setWaving(playing && !calm);
+        move();
     }
 
     /** @param speed 1 is normal, 0 when the song stands still */

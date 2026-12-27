@@ -10,6 +10,7 @@ import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.res.Resources;
 import android.graphics.Color;
+import android.graphics.Rect;
 import android.hardware.Sensor;
 import android.hardware.SensorEvent;
 import android.hardware.SensorEventListener;
@@ -29,8 +30,10 @@ import android.os.SystemClock;
 import android.provider.Settings;
 import android.util.Log;
 import android.view.Gravity;
+import android.view.HapticFeedbackConstants;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewGroup;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.view.WindowManager;
@@ -141,6 +144,7 @@ public class BoxActivity extends Activity implements BoxView.Controls {
     private TextView charging;
     private View curtain;
     private EyelidsView eyelids;
+    private SideLine sideLine;
     /** Shut by hand: a new song doesn't open them. */
     private boolean eyesShut;
     /** Two fingers are on the screen, or one of them still is; where they began, and where and when they were last. */
@@ -148,6 +152,20 @@ public class BoxActivity extends Activity implements BoxView.Controls {
     private float pullFrom, pullAt, pullSpeed;
     private long pullTime;
     private volatile boolean drawn;
+    /** The chosen brightness, see Prefs.level. Kept once the finger lets go. */
+    private int level;
+    private final SideSlide slide = new SideSlide(Resources.getSystem().getDisplayMetrics().density, new SideSlide.Target() {
+        @Override public float value(boolean right) { return right ? volume() / (float) mostVolume() : level / 100f; }
+        @Override public float set(boolean right, float to) {
+            float now = right ? setVolume(to) : setLevel(to);
+            sideLine.show(right, now);
+            return now;
+        }
+        @Override public void ended(boolean right) {
+            sideLine.hide();
+            if (!right) Prefs.setLevel(BoxActivity.this, level);
+        }
+    });
 
     private final MediaController.Callback mediaCallback = new MediaController.Callback() {
         @Override public void onMetadataChanged(MediaMetadata m) { showSong(false); }
@@ -281,6 +299,7 @@ public class BoxActivity extends Activity implements BoxView.Controls {
         preview = getIntent().getBooleanExtra(EXTRA_PREVIEW, false);
         sessionManager = getSystemService(MediaSessionManager.class);
 
+        level = Prefs.level(this);
         setBrightness(1);
         // Nothing here moves fast enough to need more.
         WindowManager.LayoutParams lp = getWindow().getAttributes();
@@ -376,21 +395,104 @@ public class BoxActivity extends Activity implements BoxView.Controls {
             return true;
         }
         if (!pulling && e.getActionMasked() == MotionEvent.ACTION_POINTER_DOWN && e.getPointerCount() == 2 && !resting) {
-            // The first finger may have begun a tap or a swipe on something.
-            MotionEvent cancel = MotionEvent.obtain(e);
-            cancel.setAction(MotionEvent.ACTION_CANCEL);
-            super.dispatchTouchEvent(cancel);
-            cancel.recycle();
+            if (slide.isSliding()) slide.end();
+            else cancelTouch(e);
             pulling = true;
             pullFrom = pullAt = middle(e);
             pullTime = e.getEventTime();
             pullSpeed = 0;
             return true;
         }
-        if (!pulling) return super.dispatchTouchEvent(e);
+        if (!pulling) return slides(e) || super.dispatchTouchEvent(e);
         pull(e);
         return true;
     }
+
+    /** The first finger may have begun a tap or a swipe on something. */
+    private void cancelTouch(MotionEvent e) {
+        MotionEvent cancel = MotionEvent.obtain(e);
+        cancel.setAction(MotionEvent.ACTION_CANCEL);
+        super.dispatchTouchEvent(cancel);
+        cancel.recycle();
+    }
+
+    private boolean slides(MotionEvent e) {
+        View all = getWindow().getDecorView();
+        boolean already = slide.isSliding();
+        switch (e.getActionMasked()) {
+            case MotionEvent.ACTION_DOWN -> {
+                Rect place = new Rect(driftX, driftY, 0, 0);
+                ((ViewGroup) all).offsetDescendantRectToMyCoords(box, place);
+                slide.down(e, all.getHeight(), box.isFreeAt(e.getX() - place.left, e.getY() - place.top));
+            }
+            case MotionEvent.ACTION_MOVE -> {
+                if (!slide.move(e, all.getWidth(), all.getHeight())) return false;
+                if (!already) cancelTouch(e);
+                return true;
+            }
+            case MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> slide.end();
+            default -> {}
+        }
+        return already;
+    }
+
+    private float setLevel(float to) {
+        int was = level;
+        level = Math.round(to * 100);
+        if (level == was) return to;
+        if ((level - Prefs.STANDARD) * (was - Prefs.STANDARD) <= 0 && was != Prefs.STANDARD) tickle();
+        setBrightness(1);
+        return to;
+    }
+
+    // ---- volume ----
+
+    /** Music on a speaker or TV elsewhere has a volume of its own. */
+    private MediaController.PlaybackInfo elsewhere() {
+        MediaController.PlaybackInfo i = controller == null ? null : controller.getPlaybackInfo();
+        return i != null && i.getPlaybackType() == MediaController.PlaybackInfo.PLAYBACK_TYPE_REMOTE && i.getMaxVolume() > 0 ? i : null;
+    }
+
+    private int volumeSet;
+
+    private int volume() {
+        MediaController.PlaybackInfo i = elsewhere();
+        volumeSet = i != null ? i.getCurrentVolume()
+                : getSystemService(AudioManager.class).getStreamVolume(AudioManager.STREAM_MUSIC);
+        return volumeSet;
+    }
+
+    private int mostVolume() {
+        MediaController.PlaybackInfo i = elsewhere();
+        return i != null ? i.getMaxVolume()
+                : Math.max(1, getSystemService(AudioManager.class).getStreamMaxVolume(AudioManager.STREAM_MUSIC));
+    }
+
+    private float setVolume(float to) {
+        int most = mostVolume(), step = Math.round(to * most);
+        if (step == volumeSet) return to;
+        if (elsewhere() != null) {
+            controller.setVolumeTo(step, 0);
+        } else {
+            AudioManager sound = getSystemService(AudioManager.class);
+            try {
+                sound.setStreamVolume(AudioManager.STREAM_MUSIC, step, 0);
+            } catch (SecurityException e) {
+                Log.w("Afterglow", "the volume can't be changed now", e);
+            }
+            // Android may stop it where it gets too loud for headphones.
+            int now = sound.getStreamVolume(AudioManager.STREAM_MUSIC);
+            if (now != step) {
+                volumeSet = now;
+                return now / (float) most;
+            }
+        }
+        volumeSet = step;
+        tickle();
+        return to;
+    }
+
+    private void tickle() { getWindow().getDecorView().performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK); }
 
     private static float middle(MotionEvent e) { return (e.getY(0) + e.getY(1)) / 2; }
 
@@ -496,7 +598,7 @@ public class BoxActivity extends Activity implements BoxView.Controls {
 
     private void setBrightness(float share) {
         this.share = share;
-        float wanted = Math.max(0.01f, Prefs.brightness(Prefs.level(this)) * share * (isSaving() ? room : 1));
+        float wanted = Math.max(0.01f, Prefs.brightness(level) * share * (isSaving() ? room : 1));
         WindowManager.LayoutParams lp = getWindow().getAttributes();
         if (lp.screenBrightness == wanted) return;
         lp.screenBrightness = wanted;
@@ -589,6 +691,7 @@ public class BoxActivity extends Activity implements BoxView.Controls {
     }
 
     @Override public void colored(Scheme s) {
+        if (sideLine != null) sideLine.setColor(s.bright);
         if (clock == null || !Prefs.is(this, Prefs.TINT)) return;
         clock.setColor(s.bright);
         if (icons != null) icons.setColor(s.bright);
@@ -790,6 +893,8 @@ public class BoxActivity extends Activity implements BoxView.Controls {
             placeIcons();
         });
 
+        sideLine = new SideLine(this, (getResources().getDisplayMetrics().widthPixels - boxWidth(getResources())) / 4f);
+        root.addView(sideLine, new FrameLayout.LayoutParams(-1, -1));
         curtain = new View(this);
         curtain.setBackgroundColor(Color.BLACK);
         curtain.setVisibility(View.GONE);
