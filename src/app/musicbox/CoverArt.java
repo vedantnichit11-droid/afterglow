@@ -40,7 +40,7 @@ final class CoverArt {
     static boolean isRestless(int shape) { return shape == SCALLOP || shape == CD; }
 
     /** Room around the cover, as a share of its width. */
-    static float spare(int shape) { return shape == SHADOW ? 0.42f : shape == CASE ? 0.1f : 0.01f; }
+    static float spare(int shape) { return shape == SHADOW ? 0.42f : shape == CASE ? 0.1f : shape == GLASS ? 0 : 0.01f; }
 
     /** The outline alone, for songs without a cover. */
     static void trace(Path path, int shape, float size) {
@@ -70,12 +70,11 @@ final class CoverArt {
         Path path = new Path();
         trace(path, shape, size);
         paint.setShader(fill(b, size));
-        if (shape == CASE) canvas.drawRect(0, 0, size, size, paint);
+        if (shape == CASE || shape == GLASS) canvas.drawRect(0, 0, size, size, paint); // Glass does the rest
         else canvas.drawPath(path, paint);
         paint.setShader(null);
 
-        if (shape == GLASS) drawGlass(canvas, size, u, paint);
-        else if (shape == CD) drawDisc(canvas, size, u, paint);
+        if (shape == CD) drawDisc(canvas, size, u, paint);
         else if (shape == CASE) drawGloss(canvas, size, u, paint);
         return out;
     }
@@ -150,37 +149,6 @@ final class CoverArt {
     }
 
     // ---- glass edge ----
-
-    private static void drawGlass(Canvas canvas, float size, float u, Paint paint) {
-        RectF all = new RectF(0, 0, size, size);
-        float corner = corner(GLASS) * size;
-        paint.setShader(shine(135, all, new float[]{0.34f, 0, 0, 0.12f}, new float[]{0, 0.38f, 0.7f, 1}));
-        canvas.drawRoundRect(all, corner, corner, paint);
-        paint.setShader(shine(145, all, new float[]{0.95f, 0.12f, 0.08f, 0.7f}, new float[]{0, 0.42f, 0.6f, 1}));
-        paint.setStyle(Paint.Style.STROKE);
-        paint.setStrokeWidth(2 * u);
-        all.inset(u, u);
-        canvas.drawRoundRect(all, corner - u, corner - u, paint);
-    }
-
-    /** A slanted streak of light, in the middle until it is moved. */
-    static Shader glint(float size) {
-        return shine(110, new RectF(0, 0, size, size), new float[]{0, 0.1f, 0.55f, 0.1f, 0}, new float[]{0.3f, 0.42f, 0.5f, 0.58f, 0.7f});
-    }
-
-    /** The streak on the glass, and brighter where it catches the edge. */
-    static void drawGlint(Canvas canvas, Shader glint, float size, Paint paint) {
-        float corner = corner(GLASS) * size, u = size / DESIGN;
-        RectF all = new RectF(0, 0, size, size);
-        paint.setShader(glint);
-        canvas.drawRoundRect(all, corner, corner, paint);
-        paint.setStyle(Paint.Style.STROKE);
-        paint.setStrokeWidth(2.5f * u);
-        all.inset(1.25f * u, 1.25f * u);
-        for (int i = 0; i < 2; i++) canvas.drawRoundRect(all, corner - u, corner - u, paint);
-        paint.setStyle(Paint.Style.FILL);
-        paint.setShader(null);
-    }
 
     /** White of changing strength across a box, at an angle clockwise from straight up. */
     private static Shader shine(float degrees, RectF box, float[] white, float[] at) {

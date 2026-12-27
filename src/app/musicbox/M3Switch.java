@@ -33,7 +33,8 @@ final class M3Switch extends CompoundButton {
         if (!changed) return;
         if (slide != null) slide.cancel();
         slide = ValueAnimator.ofFloat(on, checked ? 1 : 0);
-        slide.setDuration(200);
+        slide.setDuration(300);
+        slide.setInterpolator(Motion.SOFT);
         slide.addUpdateListener(a -> {
             on = (float) a.getAnimatedValue();
             invalidate();

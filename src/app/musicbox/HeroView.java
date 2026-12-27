@@ -25,13 +25,15 @@ final class HeroView extends ViewGroup implements BoxView.Controls {
     private BoxView box;
     private ClockView clock;
     private MessageIcons icons;
-    private Song song = Song.of(null);
+    private Song song;
     private int tint = ClockView.PLAIN;
     private float shine = 1, scale = 1;
 
-    HeroView(Context c, Ui ui) {
+    /** @param song shown from the start: a sample first would fade over to it, seen as a flash when the theme changes */
+    HeroView(Context c, Ui ui, Song song) {
         super(c);
         this.ui = ui;
+        this.song = song;
         setWillNotDraw(false);
         setContentDescription("Preview");
         setClipToOutline(true);

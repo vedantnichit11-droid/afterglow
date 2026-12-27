@@ -5,6 +5,7 @@ import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Rect;
+import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.GradientDrawable;
 import android.text.TextUtils;
 import android.util.TypedValue;
@@ -54,6 +55,13 @@ final class BoxView extends LinearLayout {
     private final ArtView art;
     private final LyricsView lyrics;
     private final TextView title, artist, played, left;
+    private final LinearLayout names;
+    private ValueAnimator oldNames;
+    /** Which times to show, and whether the bar has the text's colour. */
+    private final int times;
+    private final boolean plainBar;
+    /** The next song, while the last one's cover is still on its way out. */
+    private Song waiting;
     private final WaveView line;
     private final MorphButton prev, play, next;
 
@@ -90,7 +98,7 @@ final class BoxView extends LinearLayout {
             t.setGravity(Gravity.CENTER_VERTICAL);
             t.addOnLayoutChangeListener((v, l, tp, r, b, ol, ot, or, ob) -> { if (r - l != or - ol) t.post(this::fitNames); });
         }
-        LinearLayout names = new LinearLayout(c);
+        names = new LinearLayout(c);
         names.setOrientation(VERTICAL);
         names.addView(title, new LayoutParams(-1, height(title)));
         names.addView(artist, new LayoutParams(-1, height(artist)));
@@ -99,7 +107,7 @@ final class BoxView extends LinearLayout {
         if (Prefs.is(c, Prefs.ANIMATION)) cover.animateIt();
         lyrics = new LyricsView(c, dp(32));
         lyrics.setVisibility(INVISIBLE);
-        art = new ArtView(c, big, new ArtView.Gestures() {
+        art = new ArtView(c, big, cover.hasDisc() ? dp(big ? 236 : 68) * CoverView.discWay(big) : 0, new ArtView.Gestures() {
             @Override public void tapped() { if (turnable && !woke) flip(); }
             @Override public boolean held() { return controls.openPlayer(); }
             @Override public void swiped(boolean toNext) {
@@ -107,7 +115,13 @@ final class BoxView extends LinearLayout {
                 else controls.previous();
             }
             @Override public void scrolled(float dy) { if (flipped) lyrics.dragBy(dy); }
+            @Override public void left() {
+                Song song = waiting;
+                waiting = null;
+                if (song != null) show(song, false);
+            }
             @Override public void entering() { cover.settle(); }
+            @Override public void pulled(float share) { cover.setPull(share); }
         });
         cover.setContentDescription("Album cover");
         cover.setOnLongClickListener(v -> controls.openPlayer());
@@ -140,6 +154,8 @@ final class BoxView extends LinearLayout {
         }
         addView(top, new LayoutParams(-1, -2));
 
+        times = Prefs.times(c);
+        plainBar = Prefs.is(c, Prefs.PLAIN_BAR);
         played = text(12, Fonts.MEDIUM);
         left = text(12, Fonts.MEDIUM);
         line = new WaveView(c, (to, done) -> {
@@ -150,14 +166,14 @@ final class BoxView extends LinearLayout {
         lineLp.topMargin = dp(6);
         addView(line, lineLp);
 
-        LinearLayout times = new LinearLayout(c);
+        LinearLayout under = new LinearLayout(c);
         for (TextView t : new TextView[]{played, left}) t.setFontFeatureSettings("tnum");
         left.setGravity(Gravity.END);
-        times.addView(played, new LayoutParams(0, -2, 1));
-        times.addView(left, new LayoutParams(0, -2, 1));
+        under.addView(played, new LayoutParams(0, -2, 1));
+        under.addView(left, new LayoutParams(0, -2, 1));
         LayoutParams timesLp = new LayoutParams(-1, -2);
         timesLp.topMargin = -dp(4);
-        addView(times, timesLp);
+        addView(under, timesLp);
 
         boolean icons = buttons == MorphButton.ICONS, scallop = buttons == MorphButton.SCALLOP;
         int side = icons || scallop ? MorphButton.SIZE : MorphButton.CORNER;
@@ -265,23 +281,53 @@ final class BoxView extends LinearLayout {
     boolean isShowing(String t) { return t != null && t.contentEquals(title.getText()); }
 
     void show(Song song, boolean sample) {
+        if (art.isLeaving()) { // comes with left()
+            waiting = song;
+            return;
+        }
         String name = song.title != null ? song.title : sample ? "Your song here" : "Unknown song";
         boolean another = !isShowing(name);
+        if (another && scheme != null) fadeNames();
         set(title, name);
         line.setSong(name.hashCode());
         set(artist, song.artist != null ? song.artist : sample ? "Artist" : "");
         artist.setVisibility(artist.length() == 0 ? GONE : VISIBLE);
         fitNames();
         if (scheme != null && same(song.cover, cover.cover())) {
-            if (another) art.arrive(); // the next song of the same album
+            if (another && !art.arrive()) cover.again(); // the next song of the same album
             return;
         }
-        cover.show(song.cover, scheme != null);
+        cover.show(song.cover, scheme != null, another);
         Scheme to = Scheme.of(song.cover, sample, style == FILLED);
         glow.show(song.cover, to.outline, scheme != null);
         if (shaded) setShaded(true); // the cover came late
         fadeTo(to);
         art.arrive();
+    }
+
+    /** The last song's names fade away on top, while the new ones come up from just below. */
+    private void fadeNames() {
+        if (oldNames != null) oldNames.end();
+        if (!isShown() || names.getWidth() == 0 || names.getHeight() == 0) return;
+        Bitmap b = Bitmap.createBitmap(names.getWidth(), names.getHeight(), Bitmap.Config.ARGB_8888);
+        names.draw(new Canvas(b));
+        BitmapDrawable old = new BitmapDrawable(getResources(), b);
+        Rect place = placeOf(names);
+        getOverlay().add(old);
+        oldNames = ValueAnimator.ofFloat(0, 1);
+        oldNames.setDuration(420);
+        oldNames.setInterpolator(null);
+        oldNames.addUpdateListener(a -> {
+            float at = (float) a.getAnimatedValue(), away = Motion.SOFT.getInterpolation(Math.min(1, at / 0.5f));
+            float come = Motion.SOFT.getInterpolation(Math.max(0, (at - 0.2f) / 0.8f));
+            old.setAlpha(Math.round(255 * (1 - away)));
+            old.setBounds(place.left, place.top - Math.round(dp(5) * away), place.right, place.bottom - Math.round(dp(5) * away));
+            names.setAlpha(come);
+            names.setTranslationY(dp(7) * (1 - come));
+            if (at == 1) getOverlay().remove(old);
+        });
+        names.setAlpha(0);
+        oldNames.start();
     }
 
     /** Players hand over a new copy of the same cover every time. */
@@ -325,7 +371,7 @@ final class BoxView extends LinearLayout {
         if (stateShown && playing == on) return; // players repeat themselves every few seconds
         stateShown = true;
         playing = on;
-        play.setImageResource(on ? R.drawable.ic_pause : R.drawable.ic_play);
+        play.setIcon(on ? R.drawable.ic_pause : R.drawable.ic_play);
         play.setContentDescription(on ? "Pause" : "Play");
         play.setRest(playRest(on));
         move();
@@ -385,12 +431,13 @@ final class BoxView extends LinearLayout {
     }
 
     private void showTimes(long at) {
-        int visibility = length > 0 ? VISIBLE : INVISIBLE;
+        int visibility = length > 0 && times != Prefs.NO_TIMES ? VISIBLE : INVISIBLE; // keeps its place, or the cover would move
         played.setVisibility(visibility);
         left.setVisibility(visibility);
+        if (visibility != VISIBLE) return;
         long now = Math.max(0, Math.min(at, length)) / 1000;
         set(played, clock(now));
-        set(left, "-" + clock(length / 1000 - now));
+        set(left, times == Prefs.TOTAL ? clock(length / 1000) : "-" + clock(length / 1000 - now));
     }
 
     private static String clock(long s) {
@@ -413,7 +460,7 @@ final class BoxView extends LinearLayout {
         }
         Scheme from = scheme;
         fade = ValueAnimator.ofFloat(0, 1);
-        fade.setDuration(450);
+        fade.setDuration(650);
         fade.addUpdateListener(a -> {
             float f = (float) a.getAnimatedValue();
             glow.setMix(f);
@@ -430,7 +477,7 @@ final class BoxView extends LinearLayout {
         artist.setTextColor(s.quiet);
         played.setTextColor(s.quiet);
         left.setTextColor(s.quiet);
-        line.setColors(s.active, s.track, s.on, s.first, s.second, s.third);
+        line.setColors(plainBar ? s.on : s.active, s.track, s.on, s.first, s.second, s.third);
         cover.setColors(style == FILLED ? s.tonal : s.track, s.active);
         lyrics.setColors(s.tonal, s.active, s.quiet);
         boolean icons = buttons == MorphButton.ICONS;

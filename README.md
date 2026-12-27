@@ -20,8 +20,9 @@ It works with music apps that show the usual Android media controls. There are n
 
 - **Colours from the cover.** The controls and the soft glow behind them follow each song.
 - **Three styles.** Filled, Outlined, or one big Cover.
-- **Six covers.** Rounded, Soft scallop, Colour shadow, Glass edge, CD, or CD case. Most of them can move with your music: a CD spins, light passes over glass, and a case gets a new disc.
-- **Seven progress bars.** Wave, Simple, Material, Glass, Colours of the cover, a Waveform that is made up for each song, or a small Sun that travels along the horizon.
+- **Six covers.** Rounded, Soft scallop, Colour shadow, Glass edge, CD, or CD case. Most of them can move with your music: a CD spins, light passes over glass with each new song, and a case gets a new disc.
+- **Nine progress bars, in three sizes.** Wave, Simple, Dot, Outline, Material, Glass, Colours of the cover, a Waveform that is made up for each song, or a small Sun that travels along the horizon.
+- **Eight themes** for the app itself: the colours of your wallpaper, Sky, Violet, Rose, Sunset, Gold, Forest or Mono.
 - **Three kinds of buttons.** Pills, Just icons, or Scallop. The settings say when a style might use more battery, or less.
 - **Seven clocks,** in 12-hour or 24-hour time, white or in the cover's colour.
 - **Lyrics.** In Cover style, tap the cover to turn it over. Off until you turn it on.

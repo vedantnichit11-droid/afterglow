@@ -29,6 +29,13 @@ final class Fonts {
                 .setFontVariationSettings(axes).setFallback("sans-serif").build());
     }
 
+    /** The names of the bar's sizes, each written the way its bar looks. Has no other letters. */
+    static Typeface size(Context c, int size) {
+        String axes = new String[]{"'wght' 160, 'wdth' 88", "'wght' 480, 'wdth' 100", "'wght' 1000, 'wdth' 112"}[size];
+        return loaded.computeIfAbsent("size" + size, k -> new Typeface.Builder(c.getAssets(), "sizes.ttf")
+                .setFontVariationSettings(axes).setFallback("sans-serif").build());
+    }
+
     /** One of the fonts made for a single clock. */
     static Typeface clock(Context c, String file) {
         return loaded.computeIfAbsent(file, k -> new Typeface.Builder(c.getAssets(), file)

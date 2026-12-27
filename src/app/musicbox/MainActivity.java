@@ -57,15 +57,15 @@ public class MainActivity extends Activity {
     private TextView status;
     private View permissions, access, blocked, overlay, update;
     private TextView versionLine;
-    private static final int LOOK = 0, CLOCK = 1, SETTINGS = 2;
-    private static final String[] TAB_NAMES = {"Look", "Clock", "Settings"};
+    private static final int LOOK = 0, CLOCK = 1, CONTROLS = 2, SETTINGS = 3;
+    private static final String[] TAB_NAMES = {"Look", "Clock", "Controls", "Settings"};
     private TextView[] styles;
     private CoverView[] samples;
     private Bitmap lastCover, sampled;
     private TextView coverLight, clockLight;
     private LinearLayout facePicker;
     private M3Switch enabled;
-    private Tile quick, lyrics, messages, animation;
+    private Tile quick, lyrics, messages, animation, barColour;
     private M3Slider bright;
     private TextView brightness;
     private TextView[] tabs;
@@ -81,7 +81,7 @@ public class MainActivity extends Activity {
         getWindow().setBackgroundDrawable(new ColorDrawable(ui.surface));
 
         status = text("", 13, Fonts.REGULAR, ui.quiet);
-        hero = new HeroView(this, ui);
+        hero = new HeroView(this, ui, Song.of(MediaWatcher.current(this)));
         hero.setOnClickListener(v -> startActivity(new Intent(this, BoxActivity.class)
                 .putExtra(BoxActivity.EXTRA_PREVIEW, true)));
 
@@ -132,10 +132,6 @@ public class MainActivity extends Activity {
         add(look, stylePicker(), 6);
         add(look, heading("Cover"), 16);
         add(look, coverPicker(), 6);
-        add(look, heading("Progress bar"), 16);
-        add(look, barPicker(), 6);
-        add(look, heading("Buttons"), 16);
-        add(look, buttonPicker(), 6);
         lyrics = new Tile(R.drawable.ic_lyrics, "Lyrics");
         lyrics.view.setOnClickListener(v -> {
             Prefs.set(this, Prefs.LYRICS, !Prefs.is(this, Prefs.LYRICS));
@@ -151,11 +147,25 @@ public class MainActivity extends Activity {
         messageIcons().view.setMinimumHeight(dp(64));
         add(times, messages.view, 6);
 
+        LinearLayout controls = pages[CONTROLS];
+        barColour = barColour();
+        add(controls, heading("Progress bar"), 0);
+        add(controls, barPicker(), 6);
+        TextView[] sizes = new TextView[WaveView.SIZE_NAMES.length];
+        add(controls, connected(sizes, WaveView.SIZE_NAMES, n -> Prefs.setBarSize(this, n)), 12);
+        for (int n = 0; n < sizes.length; n++) sizes[n].setTypeface(Fonts.size(this, n)); // each looks like its bar
+        pick(sizes, Prefs.barSize(this));
+        add(controls, pair(songTimes(), barColour), 12);
+        add(controls, heading("Buttons"), 16);
+        add(controls, buttonPicker(), 6);
+
         add(settings, brightness(), 0);
         add(settings, heading("Battery"), 16);
         add(settings, pair(offTimer(), toggle(R.drawable.ic_leaf, "Energy saver", "Slower and dimmer", Prefs.SAVER)), 6);
         add(settings, pair(toggle(R.drawable.ic_bright, "Auto dim", "After 10 seconds", Prefs.DIM),
                 toggle(R.drawable.ic_bolt, "Charging only", "Dark if unplugged", Prefs.CHARGING_ONLY)), 6);
+        add(settings, heading("Theme"), 16);
+        add(settings, themePicker(), 6);
         add(settings, heading("More"), 16);
         quickButton();
         if (Lift.isPossible(this)) {
@@ -188,14 +198,16 @@ public class MainActivity extends Activity {
         page.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
         setContentView(page);
         showTab(state == null ? 0 : Math.min(state.getInt("tab"), SETTINGS)); // 3.13 had more tabs
-        WindowInsetsController bars = getWindow().getInsetsController();
+        if (state != null) scroll.post(() -> scroll.scrollTo(0, state.getInt("scroll")));
+        WindowInsetsController system = getWindow().getInsetsController();
         int light = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
-        if (bars != null) bars.setSystemBarsAppearance(ui.dark ? 0 : light, light);
+        if (system != null) system.setSystemBarsAppearance(ui.dark ? 0 : light, light);
     }
 
     @Override protected void onSaveInstanceState(Bundle state) {
         super.onSaveInstanceState(state);
         state.putInt("tab", tab);
+        state.putInt("scroll", scroll.getScrollY());
     }
 
     @Override protected void onResume() {
@@ -320,7 +332,7 @@ public class MainActivity extends Activity {
         return t;
     }
 
-    /** How it looks, its clock, and how it behaves. */
+    /** How it looks, its clock, its bar and buttons, and how it behaves. */
     private View tabs() {
         LinearLayout r = row();
         tabs = new TextView[TAB_NAMES.length];
@@ -336,7 +348,16 @@ public class MainActivity extends Activity {
 
     /** The open tab has a short line under its name. */
     private void showTab(int picked) {
-        if (picked != tab) scroll.scrollTo(0, 0);
+        if (picked != tab) {
+            scroll.scrollTo(0, 0);
+        }
+        if (picked != tab && scroll.isLaidOut()) { // not when the screen starts, or a new theme would flash
+            LinearLayout page = pages[picked];
+            page.animate().cancel();
+            page.setAlpha(0);
+            page.setTranslationY(dp(12));
+            page.animate().alpha(1).translationY(0).setDuration(280).setInterpolator(Motion.SOFT);
+        }
         tab = picked;
         for (int n = 0; n < tabs.length; n++) {
             boolean on = n == picked;
@@ -362,6 +383,10 @@ public class MainActivity extends Activity {
     }
 
     private View connected(TextView[] all, String[] names, IntConsumer set) {
+        return connected(all, names, set, n -> pick(all, n));
+    }
+
+    private View connected(TextView[] all, String[] names, IntConsumer set, IntConsumer show) {
         LinearLayout r = row();
         for (int n = 0; n < all.length; n++) {
             int mine = n;
@@ -369,7 +394,7 @@ public class MainActivity extends Activity {
             all[n].setGravity(Gravity.CENTER);
             all[n].setOnClickListener(v -> {
                 set.accept(mine);
-                pick(all, mine);
+                show.accept(mine);
                 hero.rebuild();
             });
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(48), 1);
@@ -389,6 +414,24 @@ public class MainActivity extends Activity {
             d.setCornerRadii(new float[]{l, l, rr, rr, rr, rr, l, l});
             all[n].setBackground(ripple(d));
             all[n].setTextColor(on ? ui.onPrimary : ui.on);
+            all[n].setSelected(on);
+        }
+    }
+
+    /** Each name has the shape of its buttons: a pill, nothing at all, or a wavy edge. */
+    private void pickButtons(TextView[] all, int picked) {
+        for (int n = 0; n < all.length; n++) {
+            boolean on = n == picked, bare = n == MorphButton.ICONS;
+            int fill = on ? ui.primary : ui.card;
+            Drawable back = shape(bare ? 0 : fill, 24, 24);
+            if (n == MorphButton.SCALLOP) {
+                Scallop wavy = new Scallop(dp(12));
+                wavy.setColor(fill);
+                back = wavy;
+            }
+            all[n].setBackground(ripple(back));
+            all[n].setTextColor(!on ? ui.on : bare ? ui.primary : ui.onPrimary);
+            all[n].setTypeface(Fonts.text(this, on && bare ? Fonts.BOLD : Fonts.MEDIUM));
             all[n].setSelected(on);
         }
     }
@@ -424,6 +467,9 @@ public class MainActivity extends Activity {
             all[n].setOnClickListener(v -> {
                 set.accept(mine);
                 mark(all, mine);
+                sample.setScaleX(0.86f);
+                sample.setScaleY(0.86f);
+                sample.animate().scaleX(1).scaleY(1).setDuration(480).setInterpolator(Motion.SPRING);
             });
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(tall), 1);
             if (!starts) lp.setMarginStart(dp(6));
@@ -517,7 +563,7 @@ public class MainActivity extends Activity {
     private void showAnimation() {
         int cover = Prefs.cover(this);
         boolean on = Prefs.is(this, Prefs.ANIMATION);
-        String[] what = {"", "The edge turns", "", "Light passes over it", "The disc spins", "A new disc for each new cover"};
+        String[] what = {"", "The edge turns", "", "Light passes over it", "The disc spins", "A new disc for each song"};
         animation.view.setVisibility(CoverArt.isAnimated(cover) ? View.VISIBLE : View.GONE);
         animation.show(on, on ? what[cover] : "Off");
         // Moving all the time costs more than what a smaller cover saves in light.
@@ -532,32 +578,77 @@ public class MainActivity extends Activity {
         for (CoverView v : samples) v.show(sampled, false);
     }
 
+    private View themePicker() {
+        LinearLayout col = column();
+        LinearLayout[] all = pictures(col, Ui.THEME_NAMES, " theme", 4, 84, n -> new Swatch(this, n), n -> {
+            if (n == Prefs.theme(this)) return;
+            Prefs.setTheme(this, n);
+            recreate(); // every part has the old colours
+        });
+        mark(all, Prefs.theme(this));
+        return col;
+    }
+
     private View barPicker() {
         LinearLayout col = column();
-        LinearLayout[] bars = pictures(col, WaveView.KIND_NAMES, " progress bar", 4, 78, n -> {
-            WaveView v = WaveView.sample(this, n);
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, 0, 1);
-            lp.setMargins(dp(10), 0, dp(10), 0);
-            v.setLayoutParams(lp);
-            return v;
-        }, n -> {
+        LinearLayout[] bars = pictures(col, WaveView.KIND_NAMES, " progress bar", 3, 84, n -> sampleBar(n), n -> {
             Prefs.setBar(this, n);
+            showBarColour();
             hero.rebuild();
         });
         mark(bars, Prefs.bar(this));
+        showBarColour();
         return col;
+    }
+
+    private View sampleBar(int kind) {
+        WaveView v = WaveView.sample(this, kind);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, 0, 1);
+        lp.setMargins(dp(10), 0, dp(10), 0);
+        v.setLayoutParams(lp);
+        return v;
+    }
+
+    private Tile barColour() {
+        Tile t = new Tile(R.drawable.ic_palette, "Bar colour");
+        t.view.setOnClickListener(v -> {
+            Prefs.set(this, Prefs.PLAIN_BAR, !Prefs.is(this, Prefs.PLAIN_BAR));
+            showBarColour();
+            hero.rebuild();
+        });
+        return t;
+    }
+
+    private void showBarColour() {
+        boolean plain = Prefs.is(this, Prefs.PLAIN_BAR);
+        barColour.view.setVisibility(WaveView.hasColour(Prefs.bar(this)) ? View.VISIBLE : View.GONE);
+        barColour.show(!plain, plain ? "Like the title" : "From the cover");
+    }
+
+    /** Each tap picks the next kind. */
+    private Tile songTimes() {
+        Tile t = new Tile(R.drawable.ic_timer, "Times");
+        String[] what = {"Time left", "Full length", "Hidden"};
+        Runnable show = () -> t.show(Prefs.times(this) != Prefs.NO_TIMES, what[Prefs.times(this)]);
+        show.run();
+        t.view.setOnClickListener(v -> {
+            Prefs.nextTimes(this);
+            show.run();
+            hero.rebuild();
+        });
+        return t;
     }
 
     private View buttonPicker() {
         LinearLayout col = column();
-        TextView[] all = new TextView[MorphButton.NAMES.length];
         TextView light = note();
+        TextView[] all = new TextView[MorphButton.NAMES.length];
         col.addView(connected(all, MorphButton.NAMES, n -> {
             Prefs.setButtons(this, n);
             showLight(light, MorphButton.LIGHT[n]);
-        }));
+        }, n -> pickButtons(all, n)));
         col.addView(light);
-        pick(all, Prefs.buttons(this));
+        pickButtons(all, Prefs.buttons(this));
         showLight(light, MorphButton.LIGHT[Prefs.buttons(this)]);
         return col;
     }
@@ -819,9 +910,10 @@ public class MainActivity extends Activity {
     private void showNews() {
         Prefs.setNewsSeen(this, Updater.self(this).getLongVersionCode());
         LinearLayout col = popupColumn("New in " + Updater.self(this).versionName);
-        col.addView(item(R.drawable.ic_disc, "Covers that move", "Soft scallop, Glass edge, CD and CD case. One switch turns it off"));
-        col.addView(item(R.drawable.ic_volume, "Slide up or down", "On the left for brightness, on the right for volume"));
-        col.addView(item(R.drawable.ic_palette, "The old layout is back", "I didn't like the new one, so I changed it back lmao"));
+        col.addView(item(R.drawable.ic_disc, "Glass that looks like glass", "It bends the cover at its edge, and shines once for each new song"));
+        col.addView(item(R.drawable.ic_next, "Swipe the disc", "On CD case only the CD slides out, and the next one slides in"));
+        col.addView(item(R.drawable.ic_play, "Smoother everywhere", "Covers, buttons, lyrics and song names all move softer"));
+        col.addView(item(R.drawable.ic_palette, "Themes and Controls", "Eight themes in Settings. Bars, sizes and buttons share one tab"));
         showPopup(col, "Got it");
     }
 
@@ -972,7 +1064,7 @@ public class MainActivity extends Activity {
         return d;
     }
 
-    private RippleDrawable ripple(GradientDrawable d) {
+    private RippleDrawable ripple(Drawable d) {
         return new RippleDrawable(ColorStateList.valueOf(Scheme.alpha(ui.on, 0x1F)), d, null);
     }
 

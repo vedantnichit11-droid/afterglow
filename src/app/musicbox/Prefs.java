@@ -8,7 +8,7 @@ final class Prefs {
     static final String ENABLED = "enabled", CLOCK = "clock", DIM = "dim", CHARGING_ONLY = "charging_only",
             HALO = "halo", TINT = "tint", TILE_ADDED = "tile_added", GUIDE_SEEN = "guide_seen", LYRICS = "lyrics",
             HOURS24 = "hours24", MESSAGES = "messages", SAVER = "saver",
-            LIFT = "lift", ANIMATION = "spin"; // 3.13 only had it for the CD
+            LIFT = "lift", PLAIN_BAR = "plain_bar", ANIMATION = "spin"; // 3.13 only had it for the CD
 
     private Prefs() {}
 
@@ -72,6 +72,20 @@ final class Prefs {
     /** One of the WaveView kinds of progress bar. */
     static int bar(Context c) { return p(c).getInt("bar", WaveView.WAVY); }
     static void setBar(Context c, int v) { p(c).edit().putInt("bar", v).apply(); }
+
+    /** One of the Ui themes, for the settings screen. The box takes its colours from the cover. */
+    static int theme(Context c) { return p(c).getInt("theme", Ui.WALLPAPER); }
+    static void setTheme(Context c, int v) { p(c).edit().putInt("theme", v).apply(); }
+
+    /** One of the WaveView sizes. */
+    static int barSize(Context c) { return p(c).getInt("bar_size", WaveView.NORMAL); }
+    static void setBarSize(Context c, int v) { p(c).edit().putInt("bar_size", v).apply(); }
+
+    /** Which times stand under the bar. */
+    static final int LEFT = 0, TOTAL = 1, NO_TIMES = 2;
+
+    static int times(Context c) { return p(c).getInt("times", LEFT); }
+    static void nextTimes(Context c) { p(c).edit().putInt("times", (times(c) + 1) % 3).apply(); }
 
     /** One of the CoverArt shapes. */
     static int cover(Context c) { return p(c).getInt("cover", CoverArt.ROUND); }

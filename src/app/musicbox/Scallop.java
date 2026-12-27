@@ -5,6 +5,7 @@ import android.graphics.ColorFilter;
 import android.graphics.Outline;
 import android.graphics.Paint;
 import android.graphics.Path;
+import android.graphics.PathMeasure;
 import android.graphics.PixelFormat;
 import android.graphics.Rect;
 import android.graphics.drawable.Drawable;
@@ -15,7 +16,32 @@ final class Scallop extends Drawable {
 
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Path path = new Path();
+    private final float wave;
     private float waves = 1;
+
+    Scallop() { this(0); }
+
+    /** @param wave how long each wave is on the edge of a wide shape, in pixels, or 0 for the round one */
+    Scallop(float wave) { this.wave = wave; }
+
+    /** Waves around a shape with round ends. */
+    private static void traceWide(Path path, Rect b, float wave) {
+        float high = wave * 0.15f, half = b.height() / 2f - high;
+        Path edge = new Path();
+        edge.addRoundRect(b.left + high, b.top + high, b.right - high, b.bottom - high, half, half, Path.Direction.CW);
+        PathMeasure along = new PathMeasure(edge, true);
+        float length = along.getLength();
+        int count = Math.round(length / wave), points = count * 16;
+        float[] at = new float[2], way = new float[2];
+        path.rewind();
+        for (int i = 0; i < points; i++) {
+            along.getPosTan(length * i / points, at, way);
+            float out = high * (float) Math.cos(2 * Math.PI * i / 16);
+            if (i == 0) path.moveTo(at[0] + way[1] * out, at[1] - way[0] * out);
+            else path.lineTo(at[0] + way[1] * out, at[1] - way[0] * out);
+        }
+        path.close();
+    }
 
     /** Middle and height of the waves, both in pixels from the centre. */
     static void trace(Path path, float x, float y, float middle, float high) {
@@ -43,6 +69,10 @@ final class Scallop extends Drawable {
 
     private void trace() {
         Rect b = getBounds();
+        if (wave > 0) {
+            if (!b.isEmpty()) traceWide(path, b, wave);
+            return;
+        }
         float size = Math.min(b.width(), b.height()), high = 0.03f * waves;
         // The circle is as wide as the tops of the waves, so nothing seems to shrink.
         trace(path, b.exactCenterX(), b.exactCenterY(), size * (0.5f - high), size * high);

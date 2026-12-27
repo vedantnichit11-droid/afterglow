@@ -8,9 +8,6 @@ import android.content.Context;
 import android.view.GestureDetector;
 import android.view.HapticFeedbackConstants;
 import android.view.MotionEvent;
-import android.view.animation.AccelerateInterpolator;
-import android.view.animation.DecelerateInterpolator;
-import android.view.animation.PathInterpolator;
 import android.widget.FrameLayout;
 
 /**
@@ -25,14 +22,23 @@ final class ArtView extends FrameLayout {
         void swiped(boolean toNext);
         /** Up or down, in pixels since the last call. */
         void scrolled(float dy);
+        /** The last song's cover is out of sight. */
+        void left();
         /** The next song's cover is about to come in, and can't be seen yet. */
         void entering();
+        /** With a disc in a case, only that moves: from inside, 0, to all the way out, -1 or 1. */
+        void pulled(float share);
     }
 
     /** How long the place stays empty when no new song turns up, as at the end of a list. */
     private static final long GIVE_UP_MS = 700;
+    /** An empty case can wait until the new cover has loaded. Its old disc coming back first would look broken. */
+    private static final long DISC_GIVE_UP_MS = 1_600;
+    /** The longest and shortest way out. In between, the finger's own speed decides. */
+    private static final long LEAVE_MS = 240, DISC_LEAVE_MS = 320, FASTEST_MS = 150;
+    /** Time for the first picture of a new song, which takes longer than the others. */
+    private static final long SETTLE_MS = 50;
     private static final int FLICK_DP = 500, FLICK_LEAST_DP = 24;
-    private static final TimeInterpolator EMPHASISED = new PathInterpolator(0.05f, 0.7f, 0.1f, 1);
     private static final int UNDECIDED = 0, SIDEWAYS = 1, UPRIGHT = 2;
 
     private final Gestures gestures;
@@ -40,6 +46,7 @@ final class ArtView extends FrameLayout {
     private final float d = getResources().getDisplayMetrics().density;
     /** How far the cover goes before it has faded away, how closely it follows the finger, and how far skips. */
     private final float out, follow, enough;
+    private final boolean discOnly;
 
     private float shift, grabbed, downX, startX, x, flick;
     private int way;
@@ -49,13 +56,17 @@ final class ArtView extends FrameLayout {
     private ValueAnimator slider;
     private final Runnable giveUp = () -> comeBack(false);
 
-    /** @param big the big cover follows the finger all the way; a small one has no room to */
-    ArtView(Context c, boolean big, Gestures gestures) {
+    /**
+     * @param big the big cover follows the finger all the way; a small one has no room to
+     * @param disc how far a disc goes in pixels, if only that moves and the cover stays; otherwise 0
+     */
+    ArtView(Context c, boolean big, float disc, Gestures gestures) {
         super(c);
         this.gestures = gestures;
         setClipChildren(false); // some covers cast a light
-        out = (big ? 170 : 24) * d;
-        follow = big ? 1 : 0.33f;
+        discOnly = disc > 0;
+        out = discOnly ? disc : (big ? 170 : 24) * d;
+        follow = big ? 1 : discOnly ? 0.6f : 0.33f;
         enough = (big ? 64 : 36) * d;
         touch = new GestureDetector(c, new GestureDetector.SimpleOnGestureListener() {
             @Override public boolean onDown(MotionEvent e) { return true; }
@@ -132,19 +143,29 @@ final class ArtView extends FrameLayout {
     private void skip(boolean toNext) {
         away = true;
         gone = arrived = false;
-        postDelayed(giveUp, GIVE_UP_MS);
-        slide(toNext ? -out : out, 140, new AccelerateInterpolator(), () -> {
+        postDelayed(giveUp, discOnly ? DISC_GIVE_UP_MS : GIVE_UP_MS);
+        float to = toNext ? -out : out, way = Math.max(1, Math.abs(to - shift));
+        // Goes on at the speed the finger had, and only gets faster. Starting from a standstill is felt as a jerk.
+        float speed = flick * (to - shift) > 0 ? Math.abs(flick) * follow / 1000 : 0;
+        float ms = Math.max(FASTEST_MS, Math.min(discOnly ? DISC_LEAVE_MS : LEAVE_MS, way / Math.max(speed, 0.01f)));
+        float first = Math.min(1, speed * ms / way);
+        slide(to, Math.round(ms), t -> first * t + (1 - first) * t * t, () -> {
             gone = true;
-            if (arrived) comeBack(true);
+            gestures.left();
+            if (arrived && away) comeBack(true);
         });
         gestures.swiped(toNext);
     }
 
-    /** The next song is here. Does nothing unless a swipe asked for it. */
-    void arrive() {
-        if (!away) return;
+    /** Still on its way out. Showing a new song takes a moment, which would be seen as a stutter. */
+    boolean isLeaving() { return away && !gone; }
+
+    /** The next song is here. Does nothing unless a swipe asked for it, and says so. */
+    boolean arrive() {
+        if (!away) return false;
         arrived = true;
         if (gone) comeBack(true);
+        return true;
     }
 
     /** @param fromOtherSide as a new cover; otherwise the old one returns the way it went */
@@ -155,10 +176,11 @@ final class ArtView extends FrameLayout {
             gestures.entering();
             setShift(-shift);
         }
-        slide(0, 380, EMPHASISED, null);
+        slide(0, discOnly ? 620 : 460, Motion.SOFT, null);
+        if (fromOtherSide) slider.setStartDelay(SETTLE_MS);
     }
 
-    private void slideHome() { if (shift != 0) slide(0, 300, EMPHASISED, null); }
+    private void slideHome() { if (shift != 0) slide(0, 340, Motion.SOFT, null); }
 
     private void slide(float to, long ms, TimeInterpolator how, Runnable then) {
         if (slider != null) slider.cancel();
@@ -178,9 +200,16 @@ final class ArtView extends FrameLayout {
 
     private void setShift(float to) {
         shift = Math.max(-out, Math.min(out, to));
-        setTranslationX(shift);
         float share = shift / out;
+        if (discOnly) {
+            gestures.pulled(share);
+            return;
+        }
+        setTranslationX(shift);
         setAlpha(1 - share * share);
+        float size = 1 - 0.06f * Math.abs(share); // a little further away
+        setScaleX(size);
+        setScaleY(size);
     }
 
     @Override protected void onDetachedFromWindow() {
@@ -196,12 +225,22 @@ final class ArtView extends FrameLayout {
         if (turning || away || shift != 0) return;
         turning = true;
         int side = back ? -1 : 1;
-        animate().rotationY(90 * side).setDuration(170).setInterpolator(new AccelerateInterpolator())
-                .withEndAction(() -> {
-                    halfway.run();
-                    setRotationY(-90 * side);
-                    animate().rotationY(0).setDuration(260).setInterpolator(new DecelerateInterpolator())
-                            .withEndAction(() -> turning = false);
-                });
+        // One move all the way round. In two halves, the speed would change just when the edge faces the viewer.
+        ValueAnimator turn = ValueAnimator.ofFloat(0, 180);
+        turn.setDuration(560);
+        turn.setInterpolator(Motion.GLIDE);
+        boolean[] turned = {false};
+        turn.addUpdateListener(t -> {
+            float angle = (float) t.getAnimatedValue(), size = 1 - 0.07f * (float) Math.sin(Math.toRadians(angle));
+            if (angle >= 90 && !turned[0]) {
+                turned[0] = true;
+                halfway.run();
+            }
+            setRotationY(side * (angle < 90 ? angle : angle - 180));
+            setScaleX(size);
+            setScaleY(size);
+            if (t.getAnimatedFraction() == 1) turning = false;
+        });
+        turn.start();
     }
 }

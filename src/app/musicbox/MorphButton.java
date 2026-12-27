@@ -7,7 +7,6 @@ import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
 import android.view.HapticFeedbackConstants;
-import android.view.animation.OvershootInterpolator;
 import android.widget.ImageButton;
 import android.widget.ImageView;
 
@@ -26,7 +25,7 @@ final class MorphButton extends ImageButton {
     private final RippleDrawable ripple;
     private final float d = getResources().getDisplayMetrics().density, pressed;
     private float rest, now;
-    private ValueAnimator morph;
+    private ValueAnimator morph, swap;
 
     /**
      * @param rest value of what it morphs when nobody is pressing
@@ -62,6 +61,26 @@ final class MorphButton extends ImageButton {
         ripple.setColor(ColorStateList.valueOf(fill == 0 ? 0 : Scheme.alpha(icon, 0x30)));
     }
 
+    /** Turns into another icon. */
+    void setIcon(int image) {
+        if (!isShown() || !isLaidOut() || getDrawable() == null) {
+            if (swap != null) swap.cancel();
+            setImageResource(image);
+            return;
+        }
+        if (swap != null) swap.end();
+        IconSwap both = new IconSwap(getDrawable(), getContext().getDrawable(image));
+        setImageDrawable(both);
+        swap = ValueAnimator.ofFloat(0, 1);
+        swap.setDuration(280);
+        swap.setInterpolator(Motion.GLIDE);
+        swap.addUpdateListener(a -> {
+            both.setShare((float) a.getAnimatedValue());
+            if (a.getAnimatedFraction() == 1) setImageResource(image);
+        });
+        swap.start();
+    }
+
     void setRest(float to) {
         if (rest == to) return;
         rest = to;
@@ -81,8 +100,9 @@ final class MorphButton extends ImageButton {
     private void morphTo(float to) {
         if (morph != null) morph.cancel();
         morph = ValueAnimator.ofFloat(now, to);
-        morph.setDuration(260);
-        morph.setInterpolator(new OvershootInterpolator(1.4f));
+        boolean down = isPressed();
+        morph.setDuration(down ? 160 : 480);
+        morph.setInterpolator(down ? Motion.SOFT : Motion.SPRING);
         morph.addUpdateListener(a -> {
             now = Math.max(0, (float) a.getAnimatedValue());
             apply();
