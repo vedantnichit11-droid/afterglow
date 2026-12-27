@@ -10,11 +10,14 @@ import android.graphics.Matrix;
 import android.graphics.Outline;
 import android.graphics.Paint;
 import android.graphics.Path;
+import android.graphics.RuntimeShader;
 import android.graphics.Shader;
 import android.graphics.drawable.Drawable;
 import android.view.View;
 import android.view.ViewOutlineProvider;
 import android.view.animation.AnimationUtils;
+
+import java.util.List;
 
 /**
  * Album cover in one of the CoverArt shapes, that fades from one song to the next. Most shapes can be animated, always
@@ -36,10 +39,15 @@ final class CoverView extends View {
     private boolean animated, playing, slow, visible;
 
     /** @param radius of plain round corners; other shapes bring their own */
+    /** Of the corners, also those of the lyrics. */
+    private final float radius;
+
     CoverView(Context c, int shape, float radius) {
         super(c);
+        this.radius = radius;
         this.shape = shape;
         glass = shape == CoverArt.GLASS ? new Glass() : null;
+        jewel = shape == CoverArt.CASE ? new JewelCase() : null;
         if (shape != CoverArt.ROUND) return;
         setClipToOutline(true);
         setOutlineProvider(new ViewOutlineProvider() {
@@ -55,8 +63,9 @@ final class CoverView extends View {
     @Override public boolean hasOverlappingRendering() { return shape == CoverArt.ROUND; }
 
     @Override protected void onSizeChanged(int w, int h, int oldW, int oldH) {
-        art = artBefore = shine = disc = discBefore = null;
-        photo = photoBefore = null;
+        art = artBefore = shine = disc = discBefore = shiny = shinyBefore = mirrorShine = null;
+        photo = photoBefore = shining = null;
+        marks = null;
     }
 
     // ---- animation ----
@@ -73,6 +82,9 @@ final class CoverView extends View {
 
     void setSlow(boolean on) { slow = on; }
 
+    /** Whether it needs a new picture all the time while a song plays. */
+    boolean isTurning() { return animated && !slow && !back && now != null && (shape == CoverArt.CD || shape == CoverArt.SCALLOP); }
+
     @Override public void onVisibilityAggregated(boolean isVisible) {
         super.onVisibilityAggregated(isVisible);
         visible = isVisible;
@@ -86,7 +98,7 @@ final class CoverView extends View {
     private void start() {
         removeCallbacks(turn);
         if (!animated || !visible || !playing || now == null) return;
-        if (!CoverArt.isRestless(shape)) return;
+        if (!CoverArt.isRestless(shape) || back) return;
         turnedAt = AnimationUtils.currentAnimationTimeMillis();
         postOnAnimation(turn);
     }
@@ -101,12 +113,24 @@ final class CoverView extends View {
         }
     }
 
+    /** What a hat on it has to know. */
+    private Runnable moved = () -> {};
+
+    void setMoved(Runnable r) { moved = r; }
+
+    float angle() { return animated ? angle : 0; }
+
+    /** 1 is the full speed of a CD, whichever that is right now. */
+    float spinning() { return speed / CD_SPEED; }
+
+    float knock() { return knock; }
+
     // ---- turning: a CD, and the edge of a scallop ----
 
     /** In degrees a second, and once the energy saver slows things down. A CD takes 30 seconds, then a minute. */
     private static final float CD_SPEED = 12, SLOW_CD_SPEED = 6, EDGE_SPEED = 12, SLOW_EDGE_SPEED = 5;
-    /** Until the next picture, a little less than 1 or 3 of the screen's own at 60 a second. */
-    private static final long TURN_FRAME_MS = 12, SLOW_TURN_FRAME_MS = 42;
+    /** Until the next picture to save battery, a little less than 3 of the screen's own. Otherwise it is each of them. */
+    private static final long SLOW_TURN_FRAME_MS = 42;
     /** How quickly it gets going, and comes to rest. */
     private static final float INERTIA_MS = 800;
     /** Shared, so a cover that replaces another carries on. */
@@ -123,7 +147,8 @@ final class CoverView extends View {
             speed += (wanted - speed) * (1 - (float) Math.exp(-ms / INERTIA_MS));
             angle = (angle + speed * ms / 1000) % 360;
             invalidate();
-            if (now != null && (playing || speed > 0.5f)) postOnAnimationDelayed(this, slow ? SLOW_TURN_FRAME_MS : TURN_FRAME_MS);
+            moved.run();
+            if (now != null && !back && (playing || speed > 0.5f)) postOnAnimationDelayed(this, slow ? SLOW_TURN_FRAME_MS : 0);
             else speed = 0;
         }
     };
@@ -139,6 +164,7 @@ final class CoverView extends View {
     /** The light brings in the new song's cover on its way. */
     private boolean wiping;
     private final Glass glass;
+    private final JewelCase jewel;
     private ValueAnimator pass;
     private final Runnable songGlint = this::pass;
 
@@ -189,15 +215,21 @@ final class CoverView extends View {
     private final Runnable prepare = this::prepare;
 
     private void prepare() {
-        if (now == null || shape == CoverArt.ROUND || getWidth() == 0) return;
+        if (getWidth() == 0) return;
+        removeCallbacks(prepareBack);
+        if (back) prepareBack();
+        else if (turnable) postDelayed(prepareBack, 2_000); // once the new song has arrived
+        if (now == null || shape == CoverArt.ROUND) return;
         if (!(shape == CoverArt.SCALLOP && animated) && art == null) {
-            art = CoverArt.make(now, shape, getWidth());
+            art = makeArt(now, wear);
             art.prepareToDraw();
         }
+        if (jewel != null) jewel.prepare(getWidth(), art, wear, artBefore, wearBefore);
+        if (shape == CoverArt.CD && marks == null) marks = Ahead.take(() -> Wear.disc(wear, getWidth()), "marks", wear, getWidth());
         if (!hasDisc()) return;
         if (shine == null) shine = CoverArt.shine(getWidth());
-        if (disc == null) {
-            disc = makeDisc(now);
+        if (disc == null && !back) {
+            disc = makeDisc(now, wear);
             disc.prepareToDraw();
         }
     }
@@ -205,8 +237,8 @@ final class CoverView extends View {
     /** The discs are changing places by themselves, or are about to. */
     private boolean swapping;
 
-    /** Whether a swipe moves only the disc, while the case stays. */
-    boolean hasDisc() { return animated && shape == CoverArt.CASE; }
+    /** Whether a swipe moves only the disc, while the case or the lyrics stay. */
+    boolean hasDisc() { return animated && (shape == CoverArt.CASE || shape == CoverArt.CD && back); }
 
     private boolean hasLight() { return animated && shape == CoverArt.GLASS; }
 
@@ -216,7 +248,7 @@ final class CoverView extends View {
         if (pull == 0 && to != 0) {
             if (swapping) fade.end();
             prepare();
-            pulled = disc;
+            pulled = back ? shiny(wear) : disc;
         }
         pull = to;
         if (to == 0) pulled = null;
@@ -226,7 +258,7 @@ final class CoverView extends View {
     /** The old disc is out: from here on the swipe brings in the one of the song that is on now. */
     private void changeDisc() {
         prepare();
-        pulled = disc;
+        pulled = back ? shiny(wear) : disc;
     }
 
     /** Another song from the same album: the same picture, but still another disc, or light on the glass. */
@@ -236,7 +268,27 @@ final class CoverView extends View {
         else if (hasLight()) light(0);
     }
 
-    private Bitmap makeDisc(Bitmap cover) { return CoverArt.make(cover, CoverArt.CD, Math.round(getWidth() * DISC)); }
+    private Bitmap makeArt(Bitmap cover, int wear) { return Ahead.take(() -> CoverArt.make(cover, shape, getWidth(), wear), "art", cover, wear, getWidth()); }
+
+    private Bitmap makeDisc(Bitmap cover, int wear) {
+        int size = Math.round(getWidth() * DISC);
+        return Ahead.take(() -> CoverArt.make(cover, CoverArt.CD, size, wear), "disc", cover, wear, size);
+    }
+
+    /** The same as prepare() and prepareBack() will ask for once this cover is shown. For Ahead. */
+    void plan(Bitmap b, int wear, List<Runnable> first, List<Runnable> later) {
+        int w = getWidth(), size = Math.round(w * DISC);
+        if (w == 0 || !animated) return;
+        if (shape != CoverArt.ROUND && shape != CoverArt.SCALLOP) first.add(() -> Ahead.make(() -> CoverArt.make(b, shape, w, wear), "art", b, wear, w));
+        if (jewel != null) first.add(() -> Ahead.make(() -> Wear.lid(wear, w), "lid", wear, w));
+        if (shape == CoverArt.CD) first.add(() -> Ahead.make(() -> Wear.disc(wear, w), "marks", wear, w));
+        if (hasDisc() && !back) first.add(() -> Ahead.make(() -> CoverArt.make(b, CoverArt.CD, size, wear), "disc", b, wear, size));
+        if (!turnable) return;
+        List<Runnable> behind = back ? first : later;
+        behind.add(() -> Ahead.make(() -> CoverArt.back(size, wear), "back", wear, size));
+        if (jewel != null) behind.add(() -> Ahead.make(() -> Wear.lid(wear ^ 0x5A5A, w), "lid", wear ^ 0x5A5A, w));
+        if (mirrorShine == null) behind.add(() -> Ahead.make(() -> CoverArt.mirrorShine(w), "mirror", w));
+    }
 
     private static float part(float from, float to, float at) { return Math.max(0, Math.min(1, (at - from) / (to - from))); }
 
@@ -259,7 +311,11 @@ final class CoverView extends View {
         canvas.restore();
         // The case is in front of it, and takes some of its light.
         if (dx == 0) return;
-        float wide = 0.13f * w, edge = dx < 0 ? 0 : w, past = dx < 0 ? -wide : w + wide;
+        if (jewel == null) {
+            shadeByCard(canvas, dx, size, alpha);
+            return;
+        }
+        float wide = 0.13f * w, edge = dx < 0 ? (back ? -0.01f : -0.09f) * w : (back ? 1.09f : 1.01f) * w, past = dx < 0 ? edge - wide : edge + wide;
         if (shade == null) shade = new LinearGradient(0, 0, 1, 0, 0xB0000000, 0, Shader.TileMode.CLAMP);
         matrix.setScale(past - edge, 1);
         matrix.postTranslate(edge, 0);
@@ -275,23 +331,128 @@ final class CoverView extends View {
         paint.setShader(null);
     }
 
+    /** The shadow of the card with the lyrics. It follows the round corners, where the disc can be seen as well. */
+    private static final String CARD_SHADE = """
+            uniform float size, corner, wide, dark;
+
+            half4 main(float2 p) {
+                float2 q = abs(p - size * 0.5) - size * 0.5 + corner;
+                float away = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - corner;
+                return half4(0.0, 0.0, 0.0, half(dark * (1.0 - clamp(away / wide, 0.0, 1.0))));
+            }
+            """;
+    private RuntimeShader cardShade;
+
+    private void shadeByCard(Canvas canvas, float dx, float size, float alpha) {
+        float w = getWidth(), wide = 0.13f * w;
+        if (cardShade == null) cardShade = new RuntimeShader(CARD_SHADE);
+        cardShade.setFloatUniform("size", w);
+        cardShade.setFloatUniform("corner", radius);
+        cardShade.setFloatUniform("wide", wide);
+        cardShade.setFloatUniform("dark", 0.69f * alpha);
+        paint.setAlpha(255);
+        paint.setShader(cardShade);
+        canvas.save();
+        // Only the part that isn't behind the card for sure.
+        if (dx < 0) canvas.clipRect(-wide, 0, radius, w);
+        else canvas.clipRect(w - radius, 0, w + wide, w);
+        canvas.drawCircle(w / 2 + dx, w / 2, size / 2, paint);
+        canvas.restore();
+        paint.setShader(null);
+    }
+
     private void drawSwap(Canvas canvas) {
         float leaves = part(0, 0.36f, swapped), comes = 1 - part(HALF, 1, swapped);
         if (leaves < 1 && before != null) {
-            if (discBefore == null) discBefore = makeDisc(before);
-            drawDisc(canvas, discBefore, -leaves * leaves); // as with a swipe to the next song
+            if (discBefore == null && !back) discBefore = makeDisc(before, wearBefore);
+            drawDisc(canvas, back ? shiny(wearBefore) : discBefore, -leaves * leaves); // as with a swipe to the next song
         } else if (comes < 1) {
-            if (disc == null) disc = makeDisc(now);
-            drawDisc(canvas, disc, comes * comes);
+            if (disc == null && !back) disc = makeDisc(now, wear);
+            drawDisc(canvas, back ? shiny(wear) : disc, comes * comes);
         }
-        float open = part(0.24f, 0.5f, swapped);
-        drawCase(canvas, open);
+        if (jewel != null) drawCase(canvas, part(0.24f, 0.5f, swapped), leaves < 1 ? leaves * leaves : comes * comes);
     }
 
-    /** The old one stays under the new one, or a disc would shine through. */
-    private void drawCase(Canvas canvas, float open) {
-        if (artBefore != null && open < 1) drawArt(canvas, artBefore, 1);
-        drawArt(canvas, art, artBefore == null ? 1 : open);
+    private void drawCase(Canvas canvas, float open, float out) {
+        if (back) jewel.drawBehind(canvas, getWidth(), card, wear);
+        else if (canvas.isHardwareAccelerated()) jewel.draw(canvas, getWidth(), art, wear, artBefore, wearBefore, open, out + 0.07f * knock);
+        else drawArt(canvas, art, 1);
+    }
+
+    // ---- landing ----
+
+    private static final long LAND_MS = 750;
+    /** A disc turns a bit too far as it lands, and a case gets a small push, which its reflection shows. */
+    private float knock;
+    private ValueAnimator landing;
+    /** Whose marks this cover has, and the one before it. */
+    private int wear = Wear.SAMPLE, wearBefore = Wear.SAMPLE;
+    private Bitmap marks;
+    private Shader shining;
+
+    private void land(long delay) {
+        if (landing != null) landing.cancel();
+        knock = 0;
+        landing = ValueAnimator.ofFloat(0, 1);
+        landing.setDuration(LAND_MS);
+        landing.setStartDelay(delay);
+        landing.setInterpolator(null);
+        landing.addUpdateListener(a -> {
+            knock = Wear.knock((float) a.getAnimatedValue());
+            invalidate();
+            moved.run();
+        });
+        landing.start();
+    }
+
+    // ---- the other side ----
+
+    /** Whether the back faces the viewer, whether anyone can turn it, and the colour of the card in a case. */
+    private boolean back, turnable;
+    private int card;
+    private Bitmap shiny, shinyBefore, mirrorShine;
+    private final Runnable prepareBack = this::prepareBack;
+    private int shinyWear, shinyBeforeWear;
+
+    /** With these, a disc comes out from behind the lyrics too. A case has its own back, a CD hides behind a card. */
+    static boolean hasBack(int shape) { return shape == CoverArt.CD || shape == CoverArt.CASE; }
+
+    boolean hasBack() { return hasBack(shape); }
+
+    void allowBack() { turnable = hasBack(shape); }
+
+    void setBack(boolean on) {
+        back = on && hasBack(shape);
+        if (back) prepareBack();
+        else postDelayed(prepare, 600); // the front of a song that came meanwhile
+        start();
+        invalidate();
+    }
+
+    private void prepareBack() {
+        removeCallbacks(prepareBack);
+        if (!turnable || getWidth() == 0) return;
+        shiny(wear);
+        if (jewel != null) jewel.prepareBehind(getWidth(), wear);
+        if (mirrorShine == null) mirrorShine = Ahead.take(() -> CoverArt.mirrorShine(getWidth()), "mirror", getWidth());
+    }
+
+    void setCard(int color) {
+        card = color;
+        if (back) invalidate();
+    }
+
+    /** The side with the music, of this song's disc or the last one's. */
+    private Bitmap shiny(int wear) {
+        if (shiny != null && shinyWear == wear) return shiny;
+        if (shinyBefore != null && shinyBeforeWear == wear) return shinyBefore;
+        shinyBefore = shiny;
+        shinyBeforeWear = shinyWear;
+        int size = Math.round(getWidth() * DISC);
+        shinyWear = wear;
+        shiny = Ahead.take(() -> CoverArt.back(size, wear), "back", wear, size);
+        shiny.prepareToDraw();
+        return shiny;
     }
 
     // ---- the cover ----
@@ -305,17 +466,22 @@ final class CoverView extends View {
     void show(Bitmap b, boolean smooth) { show(b, smooth, true); }
 
     /** @param another false for a better picture of the same song, which is no reason to change the disc */
-    void show(Bitmap b, boolean smooth, boolean another) {
+    void show(Bitmap b, boolean smooth, boolean another) { show(b, smooth, another, wear); }
+
+    /** @param wear whose marks it has, see Wear */
+    void show(Bitmap b, boolean smooth, boolean another, int wear) {
         if (fade != null) fade.cancel();
         before = smooth ? now : null;
         artBefore = before == null ? null : art;
         photoBefore = before == null ? null : photo;
         discBefore = before == null ? null : disc;
-        boolean same = b != null && b == before;
+        boolean same = b != null && b == before && wear == this.wear;
+        wearBefore = this.wear;
+        this.wear = wear;
         boolean first = now == null;
         now = b;
         if (!same) {
-            art = disc = null;
+            art = disc = marks = null;
             photo = null;
         }
         removeCallbacks(prepare);
@@ -341,6 +507,7 @@ final class CoverView extends View {
                 swapped = swaps && shown < 1 ? shown : -1;
                 if (wiping) passed = shown < 1 ? shown : -1;
                 if (shown == 1) {
+                    if (swaps) land(0);
                     wiping = swapping = false;
                     before = artBefore = discBefore = null;
                     photoBefore = null;
@@ -354,6 +521,11 @@ final class CoverView extends View {
 
     /** A swipe is about to bring in the new song: a new disc, or a whole cover, which has no need of a fade. */
     void settle() {
+        if (hasDisc()) land(430);
+        else if (shape == CoverArt.CD && animated) {
+            angle = (float) (Math.random() * 360); // nobody puts it in the same way twice
+            land(330);
+        }
         if (hasDisc()) changeDisc();
         else if (fade != null) fade.end();
         if (hasLight()) light(150); // seen once the cover has nearly landed
@@ -380,6 +552,15 @@ final class CoverView extends View {
     }
 
     private void drawShape(Canvas canvas) {
+        if (back) {
+            if (swapped >= 0) {
+                drawSwap(canvas);
+                return;
+            }
+            if (pulled != null) drawDisc(canvas, pulled, pull);
+            if (jewel != null) drawCase(canvas, 1, Math.abs(pull));
+            return;
+        }
         if (now == null) {
             CoverArt.trace(path, shape, getWidth());
             paint.setAlpha(255);
@@ -394,14 +575,18 @@ final class CoverView extends View {
             drawScallop(canvas, old);
             return;
         }
-        if (art == null) art = CoverArt.make(now, shape, getWidth());
+        if (art == null) art = makeArt(now, wear);
         if (swapped >= 0) {
             drawSwap(canvas);
             return;
         }
         if (hasDisc()) {
             if (pulled != null) drawDisc(canvas, pulled, pull);
-            drawCase(canvas, shown);
+            drawCase(canvas, shown, Math.abs(pull));
+            return;
+        }
+        if (jewel != null) { // standing still
+            drawCase(canvas, shown, 0);
             return;
         }
         if (glass != null && canvas.isHardwareAccelerated()) {
@@ -415,18 +600,41 @@ final class CoverView extends View {
         boolean turned = shape == CoverArt.CD && animated;
         if (turned) {
             canvas.save();
-            canvas.rotate(angle, getWidth() / 2f, getHeight() / 2f);
+            canvas.rotate(angle + 5 * knock, getWidth() / 2f, getHeight() / 2f);
         }
         if (artBefore != null) drawArt(canvas, artBefore, old);
         drawArt(canvas, art, shown);
-        if (turned) canvas.restore();
+        if (turned) {
+            drawMarks(canvas, angle + 5 * knock);
+            canvas.restore();
+        } else if (shape == CoverArt.CD) {
+            drawMarks(canvas, 0);
+        }
         if (shape == CoverArt.CD) drawShine(canvas, 1);
     }
 
+    /** Scratches turn with the disc, but only light up where the shine is, which stays. */
+    private void drawMarks(Canvas canvas, float turned) {
+        int w = getWidth();
+        if (marks == null) marks = Wear.disc(wear, w);
+        if (shine == null) shine = CoverArt.shine(w);
+        if (shining == null) shining = Glass.shader(shine);
+        matrix.setRotate(-turned, w / 2f, w / 2f);
+        shining.setLocalMatrix(matrix);
+        paint.setShader(shining);
+        paint.setAlpha(Math.round(255 * shown));
+        paint.setBlendMode(BlendMode.PLUS);
+        canvas.drawBitmap(marks, 0, 0, paint);
+        paint.setBlendMode(BlendMode.SRC_OVER);
+        paint.setShader(null);
+        paint.setAlpha(255);
+    }
+
     private void drawShine(Canvas canvas, float alpha) {
-        if (shine == null) shine = CoverArt.shine(getWidth());
+        if (back && mirrorShine == null) mirrorShine = CoverArt.mirrorShine(getWidth());
+        else if (!back && shine == null) shine = CoverArt.shine(getWidth());
         paint.setBlendMode(BlendMode.SCREEN); // light only adds
-        drawArt(canvas, shine, alpha);
+        drawArt(canvas, back ? mirrorShine : shine, alpha);
         paint.setBlendMode(BlendMode.SRC_OVER);
     }
 

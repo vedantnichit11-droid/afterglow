@@ -7,30 +7,22 @@
 <p align="center">
 <a href="https://github.com/vedantnichit11-droid/afterglow/releases/latest"><img src="https://img.shields.io/github/v/release/vedantnichit11-droid/afterglow?label=download&color=f2486b" alt="Latest release"></a>
 <img src="https://img.shields.io/badge/Android-13%20or%20newer-ff7a59" alt="Android 13 or newer">
-<img src="https://img.shields.io/badge/size-under%20300%20KB-ffc46b" alt="Under 300 KB">
+<img src="https://img.shields.io/badge/size-under%20400%20KB-ffc46b" alt="Under 400 KB">
 </p>
 
-<p align="center"><img src="docs/afterglow.png" alt="Four screenshots of Afterglow: a teal filled box with the Stacked clock, two big album covers in red and purple with the Half words and Elegant clocks, and a blue outlined box with the Neon clock"></p>
+<p align="center"><img src="docs/afterglow.png" alt="Four phones showing Afterglow: a rounded cover with the Numerals clock in warm orange, a blue spinning CD, a cover behind thick glass with a waveform below it, and a CD case with a Christmas hat, snow and frost around it. The last three have the Slender clock"></p>
 
 <p align="center"><sub>Real screenshots. Album covers belong to their artists and labels, who have no connection to this app.</sub></p>
 
-It works with music apps that show the usual Android media controls. There are no ads, no account and no tracking.
-
 ## Features
 
-- **Colours from the cover.** The controls and the soft glow behind them follow each song.
-- **Three styles.** Filled, Outlined, or one big Cover.
-- **Six covers.** Rounded, Soft scallop, Colour shadow, Glass edge, CD, or CD case. Most of them can move with your music: a CD spins, light passes over glass with each new song, and a case gets a new disc.
-- **Nine progress bars, in three sizes.** Wave, Simple, Dot, Outline, Material, Glass, Colours of the cover, a Waveform that is made up for each song, or a small Sun that travels along the horizon.
-- **Eight themes** for the app itself: the colours of your wallpaper, Sky, Violet, Rose, Sunset, Gold, Forest or Mono.
-- **Three kinds of buttons.** Pills, Just icons, or Scallop. The settings say when a style might use more battery, or less.
-- **Seven clocks,** in 12-hour or 24-hour time, white or in the cover's colour.
-- **Lyrics.** In Cover style, tap the cover to turn it over. Off until you turn it on.
-- **Lift to show.** Pick up your phone and your music is there. Off until you turn it on.
-- **Gestures.** Swipe the cover to skip, or hold it to open your music app. Slide up or down on the left for brightness, on the right for volume. Pull down with two fingers to shut its eyes: the screen goes black until you touch it.
-- **Message icons.** Small icons for new messages, never what they say. Off until you turn them on.
-- **Quick button.** Turn Afterglow on and off next to Wi-Fi and the torch.
-- **Updates in the app.** Afterglow tells you when there is a new version and what is in it.
+- **Made from your music.** The colours and the soft glow follow every album cover.
+- **Six covers.** One is a CD that spins, another a CD case that catches the light.
+- **Lyrics.** Tap the cover to turn it over. Many songs light up word by word.
+- **Simple to use.** Swipe to skip, slide for brightness and volume, or just pick up your phone.
+- **Private.** No ads, no account, no tracking.
+
+The rest is more fun to find yourself. Play something, press the power button, and look around. And yes, the hat and the snow come by themselves with a Christmas song.
 
 <p align="center"><img src="docs/clocks.png" alt="Six of the clocks: Stacked, Elegant, Half words, Tower, Numerals and Neon"></p>
 
@@ -46,7 +38,7 @@ Afterglow isn't on Google Play. It needs access to notifications to see what is 
 4. Install the APK.
 5. **Turn Play Protect back on straight away.** It protects your phone from harmful apps.
 
-Then open Afterglow. It shows you the first two permissions, the ones it needs:
+It works with any music app that shows the usual Android media controls. Open Afterglow, and it shows you the first two permissions, the ones it needs:
 
 | Permission | What for |
 |---|---|
@@ -75,20 +67,24 @@ Play a song and press the power button. Your music shows on a black screen.
 | Slide up or down on the right | Volume |
 | Pull down with two fingers | The screen goes black. Touch it to bring your music back |
 | Tap the cover | Lyrics, in Cover style with Lyrics turned on |
+| Drag the lyrics | Read ahead or back. After a few seconds they return to the song |
 
 ### Make it yours
 
-Open Afterglow. It has four tabs, and most changes show in the preview at the top.
+Open Afterglow. It has four tabs, and most changes show in the preview at the top. A new install starts with the Cover style, a Colour shadow, the Neon clock, lyrics and Lift to show. Updating never changes what you chose.
 
 - **Look:** the style, one of six covers, the glow (**Halo**) and **Lyrics**. **Animation** turns moving covers on or off:
   - **Soft scallop** and **CD** turn slowly while music plays.
   - **Glass edge** shines once for each new song.
-  - **CD case** stays where it is when you swipe. Only the disc slides out, and the next one slides in.
-- **Clock:** seven clocks or none, and the message icons.
+  - **CD case** stays where it is when you swipe. Only the disc slides out, and the next one slides in. Its shiny lid mirrors a window, which moves along with the disc.
+  - **CDs have a past.** Scratches show where the light falls on them, the booklet sits a little crooked, and the print isn't quite centred. Each album has its own marks and keeps them.
+- **Clock:** seven clocks or none, and small icons for new messages, never what they say.
 - **Controls:** the progress bar and its size (Slim, Normal or Bold), the song times (Time left, Full length or Hidden), and the buttons.
-- **Settings:** brightness, battery, the app's theme, Lift to show, and updates.
+- **Settings:** brightness, battery, the app's theme, Lift to show, updates, and a quick button to turn Afterglow on and off next to Wi-Fi and the torch.
 
-The gestures are also in the app, under **Settings → How it works**.
+And play a Christmas song some time. Just try it.
+
+This guide is also in the app, under **Settings → User guide**.
 
 ## Battery
 
@@ -105,7 +101,7 @@ To save the most, set **Settings → Auto off** to **Each song, 20 s**. It shows
 ## Privacy
 
 - Afterglow goes online for two things only:
-  - **Lyrics,** only while they are showing. It then sends the song's title, artist, album and length to [lrclib.net](https://lrclib.net).
+  - **Lyrics,** only once you turn the cover over to them. It then sends the song's title, artist, album and length to [lrclib.net](https://lrclib.net).
   - **Updates,** at most once a day by itself, when you open its settings. It asks GitHub for the newest version and sends nothing about you or your music.
 - It never reads what your notifications say, and it doesn't collect anything about you.
 
