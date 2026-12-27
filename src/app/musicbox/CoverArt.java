@@ -2,14 +2,17 @@ package app.musicbox;
 
 import android.graphics.Bitmap;
 import android.graphics.BitmapShader;
+import android.graphics.BlendMode;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.ColorMatrix;
 import android.graphics.ColorMatrixColorFilter;
+import android.graphics.ComposeShader;
 import android.graphics.LinearGradient;
 import android.graphics.Matrix;
 import android.graphics.Paint;
 import android.graphics.Path;
+import android.graphics.RadialGradient;
 import android.graphics.RectF;
 import android.graphics.Shader;
 import android.graphics.SweepGradient;
@@ -30,8 +33,14 @@ final class CoverArt {
 
     private CoverArt() {}
 
+    /** Plain corners and the shadow have nothing to move. */
+    static boolean isAnimated(int shape) { return shape != ROUND && shape != SHADOW; }
+
+    /** The ones that move all the time, not just now and then. */
+    static boolean isRestless(int shape) { return shape == SCALLOP || shape == CD; }
+
     /** Room around the cover, as a share of its width. */
-    static float spare(int shape) { return shape == SHADOW ? 0.42f : shape == CASE ? 0.1f : 0.01f; }
+    static float spare(int shape) { return shape == SHADOW ? 0.42f : shape == CASE ? 0.1f : shape == GLASS ? 0 : 0.01f; }
 
     /** The outline alone, for songs without a cover. */
     static void trace(Path path, int shape, float size) {
@@ -61,17 +70,16 @@ final class CoverArt {
         Path path = new Path();
         trace(path, shape, size);
         paint.setShader(fill(b, size));
-        if (shape == CASE) canvas.drawRect(0, 0, size, size, paint);
+        if (shape == CASE || shape == GLASS) canvas.drawRect(0, 0, size, size, paint); // Glass does the rest
         else canvas.drawPath(path, paint);
         paint.setShader(null);
 
-        if (shape == GLASS) drawGlass(canvas, size, u, paint);
-        else if (shape == CD) drawDisc(canvas, size, u, paint);
+        if (shape == CD) drawDisc(canvas, size, u, paint);
         else if (shape == CASE) drawGloss(canvas, size, u, paint);
         return out;
     }
 
-    private static Shader fill(Bitmap b, float size) {
+    static Shader fill(Bitmap b, float size) {
         BitmapShader s = new BitmapShader(b, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP);
         float scale = Math.max(size / b.getWidth(), size / b.getHeight());
         Matrix m = new Matrix();
@@ -142,18 +150,6 @@ final class CoverArt {
 
     // ---- glass edge ----
 
-    private static void drawGlass(Canvas canvas, float size, float u, Paint paint) {
-        RectF all = new RectF(0, 0, size, size);
-        float corner = corner(GLASS) * size;
-        paint.setShader(shine(135, all, new float[]{0.34f, 0, 0, 0.12f}, new float[]{0, 0.38f, 0.7f, 1}));
-        canvas.drawRoundRect(all, corner, corner, paint);
-        paint.setShader(shine(145, all, new float[]{0.95f, 0.12f, 0.08f, 0.7f}, new float[]{0, 0.42f, 0.6f, 1}));
-        paint.setStyle(Paint.Style.STROKE);
-        paint.setStrokeWidth(2 * u);
-        all.inset(u, u);
-        canvas.drawRoundRect(all, corner - u, corner - u, paint);
-    }
-
     /** White of changing strength across a box, at an angle clockwise from straight up. */
     private static Shader shine(float degrees, RectF box, float[] white, float[] at) {
         double turn = Math.toRadians(degrees);
@@ -169,44 +165,102 @@ final class CoverArt {
 
     // ---- CD ----
 
-    private static final float HUB = 0.14f;
+    /** From the middle, as shares of a disc's width, close to a real one's: the hole, the clear plastic, the mirror. */
+    private static final float HOLE = 0.0625f, CLEAR = 0.145f, MIRROR = 0.185f;
 
-    /** The light on a CD. It stays where it is while the disc turns, so it is a picture of its own. */
+    /**
+     * The light on a CD: a bright streak that breaks into colours at its sides, and a weaker one across it. It stays
+     * where it is while the disc turns, so it is a picture of its own, to be added to what is under it.
+     */
     static Bitmap shine(int size) {
         Bitmap out = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
         out.setHasMipMap(true);
-        float mid = size / 2f, hub = HUB * size;
-        // Two beams, as on a real disc.
-        float[] at = {0, 20, 44, 80, 195, 225, 260, 360}, white = {0, 0, 0.5f, 0, 0, 0.38f, 0, 0};
-        int[] colors = new int[at.length];
-        for (int i = 0; i < at.length; i++) {
-            at[i] /= 360;
-            colors[i] = white(white[i]);
+        Canvas canvas = new Canvas(out);
+        float mid = size / 2f, u = size / DESIGN;
+        // Degrees from the middle of a streak, its colour there, and how strong.
+        float[] off = {-44, -32, -24, -17, -10, 0, 10, 17, 24, 32, 44};
+        int[] hue = {0x7A5CFF, 0x5B7BFF, 0x38D6FF, 0x5DFFB0, 0xFFF3C4, WHITE, 0xFFF0B8, 0xFFB45C, 0xFF5C8A, 0xB05CFF, 0x5C6BFF};
+        float[] strong = {0, 0.14f, 0.22f, 0.24f, 0.3f, 0.62f, 0.3f, 0.26f, 0.22f, 0.14f, 0};
+        float[] middles = {40, 130, 220, 310}, share = {1, 0.16f, 0.8f, 0.16f};
+        int n = off.length, k = 0;
+        int[] colors = new int[4 * n + 2];
+        float[] at = new float[4 * n + 2];
+        colors[k++] = 0;
+        for (int m = 0; m < 4; m++) {
+            for (int o = 0; o < n; o++) {
+                at[k] = (middles[m] + off[o]) / 360;
+                colors[k++] = Scheme.alpha(share[m] < 0.5f ? WHITE : hue[o], Math.round(255 * share[m] * strong[o]));
+            }
         }
-        SweepGradient beams = new SweepGradient(mid, mid, colors, at);
+        at[k] = 1;
+        SweepGradient sweep = new SweepGradient(mid, mid, colors, at);
         Matrix up = new Matrix();
         up.setRotate(-90, mid, mid); // it starts on the right
-        beams.setLocalMatrix(up);
+        sweep.setLocalMatrix(up);
+        // Stronger towards the edge, where the grooves are longer.
+        RadialGradient wide = new RadialGradient(mid, mid, mid, new int[]{white(0.5f), white(0.62f), WHITE, white(0.8f)},
+                new float[]{0, 2 * MIRROR, 0.8f, 1}, Shader.TileMode.CLAMP);
         Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        paint.setShader(beams);
-        paint.setStyle(Paint.Style.STROKE); // not over the hole
-        paint.setStrokeWidth(mid - hub);
-        new Canvas(out).drawCircle(mid, mid, (mid + hub) / 2, paint);
+        paint.setShader(new ComposeShader(sweep, wide, BlendMode.DST_IN));
+        ring(canvas, mid, (mid + CLEAR * size) / 2, mid - CLEAR * size, WHITE, paint);
+
+        // Thin edges catch the light only where they face it.
+        SweepGradient edge = new SweepGradient(mid, mid, new int[]{white(0.05f), white(0.9f), white(0.05f), white(0.05f), white(0.6f),
+                white(0.05f), white(0.05f)}, new float[]{0, 0.11f, 0.24f, 0.5f, 0.61f, 0.74f, 1});
+        edge.setLocalMatrix(up);
+        paint.setShader(edge);
+        ring(canvas, mid, mid - 0.7f * u, 1.4f * u, WHITE, paint);
+        ring(canvas, mid, CLEAR * size, 1.1f * u, WHITE, paint);
+        ring(canvas, mid, 0.108f * size, 1.6f * u, WHITE, paint);
+        ring(canvas, mid, HOLE * size + 0.6f * u, 1.2f * u, WHITE, paint);
         return out;
     }
 
+    /** What turns: the print, the grooves, the mirror with its marks, and the clear plastic around the hole. */
     private static void drawDisc(Canvas canvas, float size, float u, Paint paint) {
-        float mid = size / 2;
-        ring(canvas, mid, mid - 0.75f * u, 1.5f * u, white(0.4f), paint);
-        float hub = HUB * size;
+        float mid = size / 2, clear = CLEAR * size, mirror = MIRROR * size;
+        for (float r = mirror + 2 * u; r < mid - 2 * u; r += 1.7f * u) {
+            ring(canvas, mid, r, 0.6f * u, 0x0C000000, paint);
+            ring(canvas, mid, r + 0.85f * u, 0.5f * u, 0x08FFFFFF, paint);
+        }
+        // The print ends just before the plastic does.
+        ring(canvas, mid, mid - 1.3f * u, 2.6f * u, 0x66101216, paint);
+        paint.setShader(new RadialGradient(mid, mid, mid, new int[]{0, 0, 0x38000000},
+                new float[]{0, 0.86f, 1}, Shader.TileMode.CLAMP));
         paint.setStyle(Paint.Style.FILL);
-        paint.setColor(0x9ECDD0D7);
-        canvas.drawCircle(mid, mid, hub, paint);
-        ring(canvas, mid, hub + 0.5f * u, u, white(0.5f), paint);
-        ring(canvas, mid, hub - 3.5f * u, 7 * u, white(0.16f), paint);
+        canvas.drawCircle(mid, mid, mid, paint);
+
+        // A mirror is bright and dark in turns.
+        int[] silver = {0xFFC9CDD4, 0xFF7E838C, 0xFFE4E7EC, 0xFF8A8F98, 0xFFB9BDC5, 0xFF6F747D, 0xFFDDE0E6, 0xFF8F949D, 0xFFC9CDD4};
+        paint.setShader(new SweepGradient(mid, mid, silver, null));
+        ring(canvas, mid, (clear + mirror) / 2, mirror - clear, WHITE, paint);
+        paint.setShader(null);
+        ring(canvas, mid, mirror, 0.8f * u, 0x70000000, paint);
+        // The maker's number and bar code.
+        float r = (clear + mirror) / 2;
+        paint.setStrokeWidth(2.6f * u);
+        paint.setColor(0x8C2A2D33);
+        RectF on = new RectF(mid - r, mid - r, mid + r, mid + r);
+        int[] marks = {3, 1, 2, 4, 1, 1, 3, 2, 1, 2, 3, 1, 4, 1, 2, 1, 3};
+        float turn = 200;
+        for (int m : marks) {
+            canvas.drawArc(on, turn, m * 0.9f, false, paint);
+            turn += m * 0.9f + 1.5f;
+        }
+        paint.setStrokeWidth(1.8f * u);
+        for (int m = 0; m < 12; m++) canvas.drawArc(on, 20 + m * 5.5f, m % 4 == 3 ? 1.6f : 3.4f, false, paint);
+
+        // Clear, so the black behind it shows.
+        paint.setStyle(Paint.Style.FILL);
+        paint.setColor(WHITE); // or the shader would be see-through like the marks
+        paint.setShader(new RadialGradient(mid, mid, clear, new int[]{0xFF17191D, 0xFF1D2025, 0xFF2B2F36, 0xFF202329, 0xFF363B43},
+                new float[]{0, 0.5f, 0.72f, 0.78f, 1}, Shader.TileMode.CLAMP));
+        canvas.drawCircle(mid, mid, clear, paint);
+        paint.setShader(null);
+        ring(canvas, mid, 0.108f * size, 2.4f * u, 0x30FFFFFF, paint);
         paint.setStyle(Paint.Style.FILL);
         paint.setColor(0xFF000000);
-        canvas.drawCircle(mid, mid, 0.065f * size, paint);
+        canvas.drawCircle(mid, mid, HOLE * size, paint);
     }
 
     private static void ring(Canvas canvas, float mid, float radius, float thick, int color, Paint paint) {

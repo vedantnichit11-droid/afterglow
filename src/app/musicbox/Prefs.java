@@ -8,15 +8,15 @@ final class Prefs {
     static final String ENABLED = "enabled", CLOCK = "clock", DIM = "dim", CHARGING_ONLY = "charging_only",
             HALO = "halo", TINT = "tint", TILE_ADDED = "tile_added", GUIDE_SEEN = "guide_seen", LYRICS = "lyrics",
             HOURS24 = "hours24", MESSAGES = "messages", SAVER = "saver",
-            LIFT = "lift", SPIN = "spin";
+            LIFT = "lift", PLAIN_BAR = "plain_bar", ANIMATION = "spin"; // 3.13 only had it for the CD
 
     private Prefs() {}
 
     private static SharedPreferences p(Context c) { return c.getSharedPreferences("box", Context.MODE_PRIVATE); }
 
-    /** Extras are off until chosen; the app itself, the halo, the energy saver and the turning CD start on. */
+    /** Extras are off until chosen; the app itself, the halo, the energy saver and the animation start on. */
     static boolean is(Context c, String key) {
-        return p(c).getBoolean(key, ENABLED.equals(key) || HALO.equals(key) || SAVER.equals(key) || SPIN.equals(key));
+        return p(c).getBoolean(key, ENABLED.equals(key) || HALO.equals(key) || SAVER.equals(key) || ANIMATION.equals(key));
     }
     static void set(Context c, String key, boolean on) { p(c).edit().putBoolean(key, on).apply(); }
 
@@ -39,9 +39,13 @@ final class Prefs {
     /** Shows each song for a moment, with the screen off in between. */
     static final int EACH_SONG = -1;
     /** Minutes until the box goes dark by itself, 0 for never. */
-    static final int[] OFF_AFTER = {0, EACH_SONG, 5, 15, 30};
+    private static final int[] OFF_AFTER = {0, EACH_SONG, 5, 15, 30};
     static int offAfter(Context c) { return p(c).getInt("off_after", 0); }
-    static void setOffAfter(Context c, int v) { p(c).edit().putInt("off_after", v).apply(); }
+    static void nextOffAfter(Context c) {
+        int now = offAfter(c), i = 0;
+        while (i < OFF_AFTER.length - 1 && OFF_AFTER[i] != now) i++;
+        p(c).edit().putInt("off_after", OFF_AFTER[(i + 1) % OFF_AFTER.length]).apply();
+    }
 
     /** One of the ClockView faces. Not "face", which numbered the four clocks before 3.9. */
     static int face(Context c) { return p(c).getInt("clock_face", ClockView.STACKED); }
@@ -68,6 +72,20 @@ final class Prefs {
     /** One of the WaveView kinds of progress bar. */
     static int bar(Context c) { return p(c).getInt("bar", WaveView.WAVY); }
     static void setBar(Context c, int v) { p(c).edit().putInt("bar", v).apply(); }
+
+    /** One of the Ui themes, for the settings screen. The box takes its colours from the cover. */
+    static int theme(Context c) { return p(c).getInt("theme", Ui.WALLPAPER); }
+    static void setTheme(Context c, int v) { p(c).edit().putInt("theme", v).apply(); }
+
+    /** One of the WaveView sizes. */
+    static int barSize(Context c) { return p(c).getInt("bar_size", WaveView.NORMAL); }
+    static void setBarSize(Context c, int v) { p(c).edit().putInt("bar_size", v).apply(); }
+
+    /** Which times stand under the bar. */
+    static final int LEFT = 0, TOTAL = 1, NO_TIMES = 2;
+
+    static int times(Context c) { return p(c).getInt("times", LEFT); }
+    static void nextTimes(Context c) { p(c).edit().putInt("times", (times(c) + 1) % 3).apply(); }
 
     /** One of the CoverArt shapes. */
     static int cover(Context c) { return p(c).getInt("cover", CoverArt.ROUND); }

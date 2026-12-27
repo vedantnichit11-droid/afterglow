@@ -57,20 +57,18 @@ public class MainActivity extends Activity {
     private TextView status;
     private View permissions, access, blocked, overlay, update;
     private TextView versionLine;
-    private static final int STYLE = 0, CLOCK = 1, COVER = 2, CONTROLS = 3, SETTINGS = 4;
-    private static final String[] TAB_NAMES = {"Style", "Clock", "Cover", "Controls", "Settings"};
-    private static final int[] TAB_ICONS = {R.drawable.ic_style, R.drawable.ic_clock, R.drawable.ic_disc,
-            R.drawable.ic_controls, R.drawable.ic_settings};
+    private static final int LOOK = 0, CLOCK = 1, CONTROLS = 2, SETTINGS = 3;
+    private static final String[] TAB_NAMES = {"Look", "Clock", "Controls", "Settings"};
+    private TextView[] styles;
     private CoverView[] samples;
     private Bitmap lastCover, sampled;
     private TextView coverLight, clockLight;
     private LinearLayout facePicker;
     private M3Switch enabled;
-    private Tile quick, lyrics, messages, spin;
-    private LinearLayout[] tabs, covers;
-    private View picture;
+    private Tile quick, lyrics, messages, animation, barColour;
     private M3Slider bright;
     private TextView brightness;
+    private TextView[] tabs;
     private LinearLayout[] pages;
     private ScrollView scroll;
     private int tab;
@@ -83,14 +81,9 @@ public class MainActivity extends Activity {
         getWindow().setBackgroundDrawable(new ColorDrawable(ui.surface));
 
         status = text("", 13, Fonts.REGULAR, ui.quiet);
-        hero = new HeroView(this, ui);
-        // A tap on a part of the picture opens its settings.
-        hero.setOnClickListener(v -> {
-            int part = hero.tapped();
-            if (part == HeroView.OUTSIDE) preview();
-            else showTab(part == HeroView.ON_CLOCK ? CLOCK : part == HeroView.ON_COVER ? COVER
-                    : part == HeroView.ON_CONTROLS ? CONTROLS : STYLE);
-        });
+        hero = new HeroView(this, ui, Song.of(MediaWatcher.current(this)));
+        hero.setOnClickListener(v -> startActivity(new Intent(this, BoxActivity.class)
+                .putExtra(BoxActivity.EXTRA_PREVIEW, true)));
 
         access = permission("Notification access", "To see the song and control the player", "Turn on",
                 () -> open(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_DETAIL_SETTINGS)
@@ -112,15 +105,15 @@ public class MainActivity extends Activity {
         page.setFitsSystemWindows(true);
         LinearLayout pinned = new LinearLayout(this);
         pinned.setOrientation(LinearLayout.VERTICAL);
-        pinned.setPadding(dp(16), dp(8), dp(16), dp(4));
+        pinned.setPadding(dp(16), dp(8), dp(16), dp(10));
         add(pinned, header(), 0);
-        picture = picture();
-        add(pinned, picture, 12);
+        add(pinned, picture(), 12);
+        add(pinned, tabs(), 4);
         page.addView(pinned, new LinearLayout.LayoutParams(-1, -2));
 
         LinearLayout col = new LinearLayout(this);
         col.setOrientation(LinearLayout.VERTICAL);
-        col.setPadding(dp(16), dp(8), dp(16), dp(12));
+        col.setPadding(dp(16), 0, dp(16), dp(16));
         update = group(action(R.drawable.ic_update, "", "", "See", this::showUpdate));
         add(col, update, 0);
         ((LinearLayout.LayoutParams) update.getLayoutParams()).bottomMargin = dp(12);
@@ -133,78 +126,88 @@ public class MainActivity extends Activity {
             pages[n].setOrientation(LinearLayout.VERTICAL);
             add(col, pages[n], 0);
         }
-        LinearLayout look = pages[STYLE], times = pages[CLOCK], art = pages[COVER], controls = pages[CONTROLS],
-                settings = pages[SETTINGS];
+        LinearLayout look = pages[LOOK], times = pages[CLOCK], settings = pages[SETTINGS];
 
-        add(look, stylePicker(), 0);
-        add(look, brightness(), 12);
-        Tile halo = toggle(R.drawable.ic_halo, "Halo", "Soft glow", Prefs.HALO);
-        halo.view.setMinimumHeight(dp(64));
-        add(look, halo.view, 6);
+        add(look, heading("Style"), 0);
+        add(look, stylePicker(), 6);
+        add(look, heading("Cover"), 16);
+        add(look, coverPicker(), 6);
+        lyrics = new Tile(R.drawable.ic_lyrics, "Lyrics");
+        lyrics.view.setOnClickListener(v -> {
+            Prefs.set(this, Prefs.LYRICS, !Prefs.is(this, Prefs.LYRICS));
+            showLyrics();
+        });
+        add(look, pair(toggle(R.drawable.ic_halo, "Halo", "Soft glow", Prefs.HALO), lyrics), 16);
 
-        facePicker = column();
+        facePicker = new LinearLayout(this);
+        facePicker.setOrientation(LinearLayout.VERTICAL);
         fillFaces();
         add(times, facePicker, 0);
         add(times, pair(clockColour(), hours()), 12);
         messageIcons().view.setMinimumHeight(dp(64));
         add(times, messages.view, 6);
 
-        add(art, coverPicker(), 0);
-        lyrics = new Tile(R.drawable.ic_lyrics, "Lyrics");
-        lyrics.view.setOnClickListener(v -> {
-            Prefs.set(this, Prefs.LYRICS, !Prefs.is(this, Prefs.LYRICS));
-            showLyrics();
-        });
-        add(art, pair(spin, lyrics), 12);
-
+        LinearLayout controls = pages[CONTROLS];
+        barColour = barColour();
         add(controls, heading("Progress bar"), 0);
         add(controls, barPicker(), 6);
+        TextView[] sizes = new TextView[WaveView.SIZE_NAMES.length];
+        add(controls, connected(sizes, WaveView.SIZE_NAMES, n -> Prefs.setBarSize(this, n)), 12);
+        for (int n = 0; n < sizes.length; n++) sizes[n].setTypeface(Fonts.size(this, n)); // each looks like its bar
+        pick(sizes, Prefs.barSize(this));
+        add(controls, pair(songTimes(), barColour), 12);
         add(controls, heading("Buttons"), 16);
         add(controls, buttonPicker(), 6);
 
-        add(settings, heading("When it shows"), 4);
-        Tile charging = toggle(R.drawable.ic_bolt, "Charging only", "Dark if unplugged", Prefs.CHARGING_ONLY);
+        add(settings, brightness(), 0);
+        add(settings, heading("Battery"), 16);
+        add(settings, pair(offTimer(), toggle(R.drawable.ic_leaf, "Energy saver", "Slower and dimmer", Prefs.SAVER)), 6);
+        add(settings, pair(toggle(R.drawable.ic_bright, "Auto dim", "After 10 seconds", Prefs.DIM),
+                toggle(R.drawable.ic_bolt, "Charging only", "Dark if unplugged", Prefs.CHARGING_ONLY)), 6);
+        add(settings, heading("Theme"), 16);
+        add(settings, themePicker(), 6);
+        add(settings, heading("More"), 16);
         quickButton();
         if (Lift.isPossible(this)) {
-            add(settings, pair(toggle(R.drawable.ic_lift, "Lift to show", "When picked up", Prefs.LIFT), charging), 6);
+            add(settings, pair(toggle(R.drawable.ic_lift, "Lift to show", "When picked up", Prefs.LIFT), quick), 6);
+        } else {
             quick.view.setMinimumHeight(dp(64));
             add(settings, quick.view, 6);
-        } else {
-            add(settings, pair(charging, quick), 6);
         }
-        add(settings, heading("Auto off"), 20);
-        add(settings, offPicker(), 6);
-        add(settings, heading("Battery"), 20);
-        add(settings, pair(toggle(R.drawable.ic_leaf, "Energy saver", "Slower and dimmer", Prefs.SAVER),
-                toggle(R.drawable.ic_bright, "Auto dim", "After 10 seconds", Prefs.DIM)), 6);
-        add(settings, heading("About"), 20);
-        versionLine = line("", () -> Updater.look(this, true));
-        add(settings, group(line("How it works", this::showGuide), line("What's new", this::showNews),
-                line("Open source licences", this::showLicences), versionLine), 6);
 
         privacy = text("", 13, Fonts.REGULAR, ui.quiet);
         privacy.setGravity(Gravity.CENTER);
         privacy.setPadding(dp(16), 0, dp(16), 0);
         add(col, privacy, 14);
+        LinearLayout links = row();
+        links.setGravity(Gravity.CENTER);
+        links.addView(link("How it works", this::showGuide));
+        links.addView(link("What's new", this::showNews));
+        links.addView(link("Licences", this::showLicences));
+        add(settings, links, 6);
+        versionLine = link("", () -> Updater.look(this, true));
+        versionLine.setGravity(Gravity.CENTER);
+        versionLine.setPadding(dp(14), dp(4), dp(14), dp(14));
+        add(settings, versionLine, 0);
+        pick(styles, Prefs.style(this));
 
         scroll = new ScrollView(this);
         scroll.setVerticalScrollBarEnabled(false);
         scroll.setVerticalFadingEdgeEnabled(true);
         scroll.addView(col);
         page.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
-        LinearLayout.LayoutParams bar = new LinearLayout.LayoutParams(-1, dp(68));
-        bar.setMargins(dp(16), dp(4), dp(16), dp(8));
-        page.addView(tabs(), bar);
         setContentView(page);
-        showTab(state == null ? 0 : state.getInt("tab"));
-        WindowInsetsController bars = getWindow().getInsetsController();
+        showTab(state == null ? 0 : Math.min(state.getInt("tab"), SETTINGS)); // 3.13 had more tabs
+        if (state != null) scroll.post(() -> scroll.scrollTo(0, state.getInt("scroll")));
+        WindowInsetsController system = getWindow().getInsetsController();
         int light = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
-        if (bars != null) bars.setSystemBarsAppearance(ui.dark ? 0 : light, light);
+        if (system != null) system.setSystemBarsAppearance(ui.dark ? 0 : light, light);
     }
 
     @Override protected void onSaveInstanceState(Bundle state) {
         super.onSaveInstanceState(state);
         state.putInt("tab", tab);
+        state.putInt("scroll", scroll.getScrollY());
     }
 
     @Override protected void onResume() {
@@ -232,13 +235,13 @@ public class MainActivity extends Activity {
 
     private void showLyrics() {
         boolean on = Prefs.is(this, Prefs.LYRICS);
-        lyrics.show(on, Prefs.style(this) == BoxView.COVER ? "Tap the cover" : "Big cover only");
+        lyrics.show(on, Prefs.style(this) == BoxView.COVER ? "Tap the cover" : "Cover style only");
         showPrivacy();
     }
 
     /** What the open tab's settings do with someone's data. */
     private void showPrivacy() {
-        String words = tab == COVER ? Prefs.is(this, Prefs.LYRICS)
+        String words = tab == LOOK ? Prefs.is(this, Prefs.LYRICS)
                 ? "To find lyrics, Afterglow sends the song's title, artist, album and length to lrclib.net. "
                 + "It only does this while lyrics are showing."
                 : "While lyrics are off, what you play stays on your phone."
@@ -310,10 +313,6 @@ public class MainActivity extends Activity {
         return r;
     }
 
-    private void preview() {
-        startActivity(new Intent(this, BoxActivity.class).putExtra(BoxActivity.EXTRA_PREVIEW, true));
-    }
-
     private View picture() {
         FrameLayout f = new FrameLayout(this);
         f.addView(hero, new FrameLayout.LayoutParams(-1, -2));
@@ -322,8 +321,7 @@ public class MainActivity extends Activity {
         hint.setBackground(shape(ui.primary, 16, 16));
         FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.END);
         lp.setMargins(0, 0, dp(12), dp(12));
-        hint.setOnClickListener(v -> preview());
-        f.addView(hint, lp);
+        f.addView(hint, lp); // taps on it fall through to the picture
         return f;
     }
 
@@ -334,96 +332,61 @@ public class MainActivity extends Activity {
         return t;
     }
 
-    /** One page for each part of the box, and one for how it behaves. At the bottom, near the thumb. */
+    /** How it looks, its clock, its bar and buttons, and how it behaves. */
     private View tabs() {
         LinearLayout r = row();
-        r.setBackground(shape(ui.card, 34, 34));
-        r.setPadding(dp(6), 0, dp(6), 0);
-        tabs = new LinearLayout[TAB_NAMES.length];
+        tabs = new TextView[TAB_NAMES.length];
         for (int n = 0; n < tabs.length; n++) {
             int picked = n;
-            ImageView icon = new ImageView(this);
-            icon.setImageResource(TAB_ICONS[n]);
-            icon.setPadding(0, dp(4), 0, dp(4));
-            TextView name = text(TAB_NAMES[n], 12, Fonts.MEDIUM, ui.quiet);
-            name.setSingleLine(true);
-            name.setGravity(Gravity.CENTER);
-            tabs[n] = column();
+            tabs[n] = text(TAB_NAMES[n], 15, Fonts.BOLD, ui.quiet);
             tabs[n].setGravity(Gravity.CENTER);
-            tabs[n].addView(icon, new LinearLayout.LayoutParams(dp(54), dp(30)));
-            LinearLayout.LayoutParams under = new LinearLayout.LayoutParams(-1, -2);
-            under.topMargin = dp(3);
-            tabs[n].addView(name, under);
-            tabs[n].setContentDescription(TAB_NAMES[n]);
-            tabs[n].setBackground(new RippleDrawable(ColorStateList.valueOf(Scheme.alpha(ui.on, 0x1F)), null,
-                    shape(0xFFFFFFFF, 30, 30)));
             tabs[n].setOnClickListener(v -> showTab(picked));
-            r.addView(tabs[n], new LinearLayout.LayoutParams(0, -1, 1));
+            r.addView(tabs[n], new LinearLayout.LayoutParams(0, dp(48), 1));
         }
         return r;
     }
 
-    /** The open page has a pill behind its icon. How the box behaves can't be seen, so there the picture makes room. */
+    /** The open tab has a short line under its name. */
     private void showTab(int picked) {
-        if (picked != tab) scroll.scrollTo(0, 0);
+        if (picked != tab) {
+            scroll.scrollTo(0, 0);
+        }
+        if (picked != tab && scroll.isLaidOut()) { // not when the screen starts, or a new theme would flash
+            LinearLayout page = pages[picked];
+            page.animate().cancel();
+            page.setAlpha(0);
+            page.setTranslationY(dp(12));
+            page.animate().alpha(1).translationY(0).setDuration(280).setInterpolator(Motion.SOFT);
+        }
         tab = picked;
-        picture.setVisibility(tab == SETTINGS ? View.GONE : View.VISIBLE);
         for (int n = 0; n < tabs.length; n++) {
             boolean on = n == picked;
             pages[n].setVisibility(on ? View.VISIBLE : View.GONE);
             tabs[n].setSelected(on);
-            ImageView icon = (ImageView) tabs[n].getChildAt(0);
-            icon.setBackground(shape(on ? ui.primary : 0, 15, 15));
-            icon.setImageTintList(ColorStateList.valueOf(on ? ui.onPrimary : ui.quiet));
-            ((TextView) tabs[n].getChildAt(1)).setTextColor(on ? ui.on : ui.quiet);
+            tabs[n].setTextColor(on ? ui.primary : ui.quiet);
+            LayerDrawable line = new LayerDrawable(new Drawable[]{shape(on ? ui.primary : 0, 3, 0)});
+            line.setLayerGravity(0, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+            line.setLayerSize(0, dp(48), dp(3));
+            tabs[n].setBackground(new RippleDrawable(ColorStateList.valueOf(Scheme.alpha(ui.on, 0x1F)), line,
+                    shape(0xFFFFFFFF, 16, 16)));
         }
         showPrivacy();
     }
 
+    /** Material's connected buttons: the picked one is a full pill. */
     private View stylePicker() {
-        LinearLayout col = column();
-        LinearLayout[] all = pictures(col, BoxView.STYLE_NAMES, " style", 3, 108, n -> new StyleSketch(this, n), style -> {
+        styles = new TextView[BoxView.STYLE_NAMES.length];
+        return connected(styles, BoxView.STYLE_NAMES, style -> {
             Prefs.setStyle(this, style);
             showLyrics();
-            hero.rebuild();
         });
-        mark(all, Prefs.style(this));
-        return col;
     }
 
-    /** When the box turns black by itself. */
-    private View offPicker() {
-        LinearLayout col = column();
-        TextView[] all = new TextView[Prefs.OFF_AFTER.length];
-        String[] names = new String[all.length];
-        int now = 0;
-        for (int n = 0; n < all.length; n++) {
-            int minutes = Prefs.OFF_AFTER[n];
-            names[n] = minutes == 0 ? "Never" : minutes == Prefs.EACH_SONG ? "Each song" : minutes + " min";
-            if (minutes == Prefs.offAfter(this)) now = n;
-        }
-        TextView what = note();
-        IntConsumer explain = n -> what.setText(Prefs.OFF_AFTER[n] == 0 ? "Stays on for as long as your music shows"
-                : Prefs.OFF_AFTER[n] == Prefs.EACH_SONG ? "Shows each new song for 20 seconds. Saves the most battery"
-                : "Turns black after " + Prefs.OFF_AFTER[n] + " minutes");
-        LinearLayout r = connected(all, names, n -> {
-            Prefs.setOffAfter(this, Prefs.OFF_AFTER[n]);
-            explain.accept(n);
-        });
-        for (int n = 0; n < all.length; n++) {
-            all[n].setTextSize(13);
-            all[n].setSingleLine(true);
-            ((LinearLayout.LayoutParams) all[n].getLayoutParams()).weight = Prefs.OFF_AFTER[n] == Prefs.EACH_SONG ? 1.35f : 1;
-        }
-        col.addView(r);
-        col.addView(what);
-        pick(all, now);
-        explain.accept(now);
-        return col;
+    private View connected(TextView[] all, String[] names, IntConsumer set) {
+        return connected(all, names, set, n -> pick(all, n));
     }
 
-    /** Material's connected buttons: the picked one is a full pill. */
-    private LinearLayout connected(TextView[] all, String[] names, IntConsumer set) {
+    private View connected(TextView[] all, String[] names, IntConsumer set, IntConsumer show) {
         LinearLayout r = row();
         for (int n = 0; n < all.length; n++) {
             int mine = n;
@@ -431,7 +394,8 @@ public class MainActivity extends Activity {
             all[n].setGravity(Gravity.CENTER);
             all[n].setOnClickListener(v -> {
                 set.accept(mine);
-                pick(all, mine);
+                show.accept(mine);
+                hero.rebuild();
             });
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(48), 1);
             if (n > 0) lp.setMarginStart(dp(3));
@@ -450,6 +414,24 @@ public class MainActivity extends Activity {
             d.setCornerRadii(new float[]{l, l, rr, rr, rr, rr, l, l});
             all[n].setBackground(ripple(d));
             all[n].setTextColor(on ? ui.onPrimary : ui.on);
+            all[n].setSelected(on);
+        }
+    }
+
+    /** Each name has the shape of its buttons: a pill, nothing at all, or a wavy edge. */
+    private void pickButtons(TextView[] all, int picked) {
+        for (int n = 0; n < all.length; n++) {
+            boolean on = n == picked, bare = n == MorphButton.ICONS;
+            int fill = on ? ui.primary : ui.card;
+            Drawable back = shape(bare ? 0 : fill, 24, 24);
+            if (n == MorphButton.SCALLOP) {
+                Scallop wavy = new Scallop(dp(12));
+                wavy.setColor(fill);
+                back = wavy;
+            }
+            all[n].setBackground(ripple(back));
+            all[n].setTextColor(!on ? ui.on : bare ? ui.primary : ui.onPrimary);
+            all[n].setTypeface(Fonts.text(this, on && bare ? Fonts.BOLD : Fonts.MEDIUM));
             all[n].setSelected(on);
         }
     }
@@ -485,6 +467,9 @@ public class MainActivity extends Activity {
             all[n].setOnClickListener(v -> {
                 set.accept(mine);
                 mark(all, mine);
+                sample.setScaleX(0.86f);
+                sample.setScaleY(0.86f);
+                sample.animate().scaleX(1).scaleY(1).setDuration(480).setInterpolator(Motion.SPRING);
             });
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(tall), 1);
             if (!starts) lp.setMarginStart(dp(6));
@@ -509,7 +494,6 @@ public class MainActivity extends Activity {
             View sample = all[n].getChildAt(0);
             if (sample instanceof ClockView) ((ClockView) sample).setColor(color);
             else if (sample instanceof TextView) ((TextView) sample).setTextColor(color);
-            else if (sample instanceof StyleSketch) ((StyleSketch) sample).setColor(color);
             else if (sample instanceof WaveView) {
                 ((WaveView) sample).setColors(color, Scheme.alpha(color, 0x40), color, 0xFF9B6BE0, 0xFFE2467D, 0xFFF0A153);
             }
@@ -546,7 +530,7 @@ public class MainActivity extends Activity {
     private View coverPicker() {
         LinearLayout col = column();
         samples = new CoverView[CoverArt.NAMES.length];
-        covers = pictures(col, CoverArt.NAMES, " cover", 3, 108, n -> {
+        LinearLayout[] covers = pictures(col, CoverArt.NAMES, " cover", 3, 108, n -> {
             samples[n] = new CoverView(this, n, dp(64) * 32 / 236f);
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(64), dp(64));
             lp.setMargins(0, dp(5), 0, dp(7));
@@ -554,32 +538,36 @@ public class MainActivity extends Activity {
             return samples[n];
         }, n -> {
             Prefs.setCover(this, n);
-            showSpin();
+            showAnimation();
             hero.rebuild();
+            hero.demo();
         });
         coverLight = note();
         col.addView(coverLight);
         mark(covers, Prefs.cover(this));
         showSamples(null);
-        spin = new Tile(R.drawable.ic_spin, "Spin");
-        // It says that it needs the CD, so a tap may as well pick it.
-        spin.view.setOnClickListener(v -> {
-            boolean disc = Prefs.cover(this) == CoverArt.CD;
-            Prefs.set(this, Prefs.SPIN, !disc || !Prefs.is(this, Prefs.SPIN));
-            Prefs.setCover(this, CoverArt.CD);
-            mark(covers, CoverArt.CD);
-            showSpin();
+        animation = new Tile(R.drawable.ic_animation, "Animation");
+        animation.view.setMinimumHeight(dp(64));
+        animation.view.setOnClickListener(v -> {
+            Prefs.set(this, Prefs.ANIMATION, !Prefs.is(this, Prefs.ANIMATION));
+            showAnimation();
             hero.rebuild();
+            hero.demo();
         });
-        showSpin();
+        add(col, animation.view, 6);
+        showAnimation();
         return col;
     }
 
-    private void showSpin() {
-        boolean disc = Prefs.cover(this) == CoverArt.CD, on = disc && Prefs.is(this, Prefs.SPIN);
-        spin.show(on, !disc ? "CD only" : on ? "While it plays" : "Off");
-        // A moving picture costs more than the light a disc saves.
-        showLight(coverLight, on ? 2 : CoverArt.LIGHT[Prefs.cover(this)]);
+    /** One switch for all covers. It is only there for those that have something to move. */
+    private void showAnimation() {
+        int cover = Prefs.cover(this);
+        boolean on = Prefs.is(this, Prefs.ANIMATION);
+        String[] what = {"", "The edge turns", "", "Light passes over it", "The disc spins", "A new disc for each song"};
+        animation.view.setVisibility(CoverArt.isAnimated(cover) ? View.VISIBLE : View.GONE);
+        animation.show(on, on ? what[cover] : "Off");
+        // Moving all the time costs more than what a smaller cover saves in light.
+        showLight(coverLight, on && CoverArt.isRestless(cover) ? 2 : CoverArt.LIGHT[cover]);
     }
 
     /** Players hand over a new copy of the same cover every time, so it is compared first. */
@@ -590,33 +578,77 @@ public class MainActivity extends Activity {
         for (CoverView v : samples) v.show(sampled, false);
     }
 
+    private View themePicker() {
+        LinearLayout col = column();
+        LinearLayout[] all = pictures(col, Ui.THEME_NAMES, " theme", 4, 84, n -> new Swatch(this, n), n -> {
+            if (n == Prefs.theme(this)) return;
+            Prefs.setTheme(this, n);
+            recreate(); // every part has the old colours
+        });
+        mark(all, Prefs.theme(this));
+        return col;
+    }
+
     private View barPicker() {
         LinearLayout col = column();
-        LinearLayout[] bars = pictures(col, WaveView.KIND_NAMES, " progress bar", 4, 78, n -> {
-            WaveView v = WaveView.sample(this, n);
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, 0, 1);
-            lp.setMargins(dp(10), 0, dp(10), 0);
-            v.setLayoutParams(lp);
-            return v;
-        }, n -> {
+        LinearLayout[] bars = pictures(col, WaveView.KIND_NAMES, " progress bar", 3, 84, n -> sampleBar(n), n -> {
             Prefs.setBar(this, n);
+            showBarColour();
             hero.rebuild();
         });
         mark(bars, Prefs.bar(this));
+        showBarColour();
         return col;
+    }
+
+    private View sampleBar(int kind) {
+        WaveView v = WaveView.sample(this, kind);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, 0, 1);
+        lp.setMargins(dp(10), 0, dp(10), 0);
+        v.setLayoutParams(lp);
+        return v;
+    }
+
+    private Tile barColour() {
+        Tile t = new Tile(R.drawable.ic_palette, "Bar colour");
+        t.view.setOnClickListener(v -> {
+            Prefs.set(this, Prefs.PLAIN_BAR, !Prefs.is(this, Prefs.PLAIN_BAR));
+            showBarColour();
+            hero.rebuild();
+        });
+        return t;
+    }
+
+    private void showBarColour() {
+        boolean plain = Prefs.is(this, Prefs.PLAIN_BAR);
+        barColour.view.setVisibility(WaveView.hasColour(Prefs.bar(this)) ? View.VISIBLE : View.GONE);
+        barColour.show(!plain, plain ? "Like the title" : "From the cover");
+    }
+
+    /** Each tap picks the next kind. */
+    private Tile songTimes() {
+        Tile t = new Tile(R.drawable.ic_timer, "Times");
+        String[] what = {"Time left", "Full length", "Hidden"};
+        Runnable show = () -> t.show(Prefs.times(this) != Prefs.NO_TIMES, what[Prefs.times(this)]);
+        show.run();
+        t.view.setOnClickListener(v -> {
+            Prefs.nextTimes(this);
+            show.run();
+            hero.rebuild();
+        });
+        return t;
     }
 
     private View buttonPicker() {
         LinearLayout col = column();
-        TextView[] all = new TextView[MorphButton.NAMES.length];
         TextView light = note();
+        TextView[] all = new TextView[MorphButton.NAMES.length];
         col.addView(connected(all, MorphButton.NAMES, n -> {
             Prefs.setButtons(this, n);
             showLight(light, MorphButton.LIGHT[n]);
-            hero.rebuild();
-        }));
+        }, n -> pickButtons(all, n)));
         col.addView(light);
-        pick(all, Prefs.buttons(this));
+        pickButtons(all, Prefs.buttons(this));
         showLight(light, MorphButton.LIGHT[Prefs.buttons(this)]);
         return col;
     }
@@ -785,6 +817,22 @@ public class MainActivity extends Activity {
         return t;
     }
 
+    /** Each tap picks the next time. */
+    private Tile offTimer() {
+        Tile t = new Tile(R.drawable.ic_timer, "Auto off");
+        Runnable show = () -> {
+            int minutes = Prefs.offAfter(this);
+            t.show(minutes != 0, minutes > 0 ? "After " + minutes + " minutes"
+                    : minutes == Prefs.EACH_SONG ? "Each song, 20 s" : "Never");
+        };
+        show.run();
+        t.view.setOnClickListener(v -> {
+            Prefs.nextOffAfter(this);
+            show.run();
+        });
+        return t;
+    }
+
     /** Asks Android to put the on/off button in the quick settings panel. */
     private Tile quickButton() {
         quick = new Tile(R.drawable.ic_tile, "Quick button");
@@ -845,6 +893,7 @@ public class MainActivity extends Activity {
         col.addView(item(R.drawable.ic_note, "Swipe the cover to skip", "Hold it to open your music app"));
         col.addView(item(R.drawable.ic_volume, "Slide up or down", "Brightness on the left, volume on the right"));
         col.addView(item(R.drawable.ic_eyelid, "Pull down with two fingers", "To shut its eyes. A touch opens them"));
+        col.addView(item(R.drawable.ic_timer, "Save more battery", "Auto off turns it black after a while"));
         String name = "Quick button", why = "On and off, next to Wi-Fi and torch";
         col.addView(Prefs.is(this, Prefs.TILE_ADDED) ? item(R.drawable.ic_tile, name, why)
                 : action(R.drawable.ic_tile, name, why, "Add", () -> {
@@ -861,10 +910,10 @@ public class MainActivity extends Activity {
     private void showNews() {
         Prefs.setNewsSeen(this, Updater.self(this).getLongVersionCode());
         LinearLayout col = popupColumn("New in " + Updater.self(this).versionName);
-        col.addView(item(R.drawable.ic_disc, "A CD that spins", "It turns while your music plays. Pick CD under Cover"));
-        col.addView(item(R.drawable.ic_volume, "Slide up or down", "On the left for brightness, on the right for volume"));
-        col.addView(item(R.drawable.ic_style, "Easier to find", "Style, Clock, Cover and Controls each have a page"));
-        col.addView(item(R.drawable.ic_controls, "Tap the picture", "On the clock, the cover or the buttons, to change just that"));
+        col.addView(item(R.drawable.ic_disc, "Glass that looks like glass", "It bends the cover at its edge, and shines once for each new song"));
+        col.addView(item(R.drawable.ic_next, "Swipe the disc", "On CD case only the CD slides out, and the next one slides in"));
+        col.addView(item(R.drawable.ic_play, "Smoother everywhere", "Covers, buttons, lyrics and song names all move softer"));
+        col.addView(item(R.drawable.ic_palette, "Themes and Controls", "Eight themes in Settings. Bars, sizes and buttons share one tab"));
         showPopup(col, "Got it");
     }
 
@@ -937,12 +986,9 @@ public class MainActivity extends Activity {
         popup.getButton(AlertDialog.BUTTON_NEGATIVE).setTextColor(ui.primary);
     }
 
-    /** One of the plain lines under About. */
-    private TextView line(String name, Runnable onClick) {
-        TextView t = text(name, 15, Fonts.MEDIUM, ui.on);
-        t.setGravity(Gravity.CENTER_VERTICAL);
-        t.setMinHeight(dp(50));
-        t.setPadding(dp(18), 0, dp(18), 0);
+    private TextView link(String name, Runnable onClick) {
+        TextView t = text(name, 13, Fonts.BOLD, ui.primary);
+        t.setPadding(dp(14), dp(14), dp(14), dp(14));
         t.setOnClickListener(v -> onClick.run());
         return t;
     }
@@ -1018,7 +1064,7 @@ public class MainActivity extends Activity {
         return d;
     }
 
-    private RippleDrawable ripple(GradientDrawable d) {
+    private RippleDrawable ripple(Drawable d) {
         return new RippleDrawable(ColorStateList.valueOf(Scheme.alpha(ui.on, 0x1F)), d, null);
     }
 

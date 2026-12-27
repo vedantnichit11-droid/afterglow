@@ -14,7 +14,6 @@ import android.os.SystemClock;
 import android.view.Display;
 import android.view.MotionEvent;
 import android.view.View;
-import android.view.animation.PathInterpolator;
 
 import java.util.Random;
 
@@ -25,8 +24,15 @@ import java.util.Random;
 final class WaveView extends View {
     interface OnDrag { void to(float progress, boolean done); }
 
-    static final int WAVY = 0, SIMPLE = 1, SUN = 2, MATERIAL = 3, GLASS = 4, SOUND = 5, COLOURS = 6;
-    static final String[] KIND_NAMES = {"Wave", "Simple", "Sun", "Material", "Glass", "Waveform", "Colours"};
+    static final int WAVY = 0, SIMPLE = 1, SUN = 2, MATERIAL = 3, GLASS = 4, SOUND = 5, COLOURS = 6, DOT = 7, OUTLINE = 8;
+    static final String[] KIND_NAMES = {"Wave", "Simple", "Sun", "Material", "Glass", "Waveform", "Colours", "Dot", "Outline"};
+
+    static final int NORMAL = 1;
+    static final String[] SIZE_NAMES = {"Slim", "Normal", "Bold"};
+    private static final float[] SIZES = {0.6f, 1, 1.4f};
+
+    /** Whether it is drawn in one colour that can be chosen. Glass is always clear, and Colours has its own. */
+    static boolean hasColour(int kind) { return kind != GLASS && kind != COLOURS; }
 
     /**
      * 20 frames a second is smooth at full speed. Every frame costs the phone about the same, however
@@ -72,7 +78,8 @@ final class WaveView extends View {
     private float soft = 1;
     private final OnDrag onDrag;
     private final int kind;
-    private final float d;
+    /** A dp, and a dp of the chosen size. A bold bar still has to stay clear of the words around it. */
+    private final float unit, d;
     /** The text's colour, white on black, and three colours of the cover. */
     private int active = 0xFFFFFFFF, track = 0x40FFFFFF, on = 0xFFFFFFFF, first, second, third;
     private float wave;
@@ -102,21 +109,22 @@ final class WaveView extends View {
         }
     };
 
-    WaveView(Context c, OnDrag onDrag) { this(c, Prefs.bar(c), 1, onDrag); }
+    WaveView(Context c, OnDrag onDrag) { this(c, Prefs.bar(c), 1, Prefs.barSize(c), onDrag); }
 
     /** A small picture of one kind. */
     static WaveView sample(Context c, int kind) {
-        WaveView v = new WaveView(c, kind, 0.7f, (to, done) -> {});
+        WaveView v = new WaveView(c, kind, 0.7f, NORMAL, (to, done) -> {});
         v.setStill(kind == SUN ? 0.5f : 0.6f);
         v.soft = 1;
         return v;
     }
 
-    private WaveView(Context c, int kind, float scale, OnDrag onDrag) {
+    private WaveView(Context c, int kind, float scale, int size, OnDrag onDrag) {
         super(c);
         this.kind = kind;
         this.onDrag = onDrag;
-        d = getResources().getDisplayMetrics().density * scale;
+        unit = getResources().getDisplayMetrics().density * scale;
+        d = unit * SIZES[size];
         setContentDescription("Song position");
     }
 
@@ -238,7 +246,7 @@ final class WaveView extends View {
         slider = ValueAnimator.ofFloat(1, 0);
         slider.setDuration(ms);
         slider.setStartDelay(delay);
-        slider.setInterpolator(new PathInterpolator(0.05f, 0.7f, 0.1f, 1)); // Material's emphasised slow-down
+        slider.setInterpolator(Motion.SOFT);
         slider.addUpdateListener(a -> {
             slide = gap * (float) a.getAnimatedValue();
             invalidate();
@@ -252,6 +260,26 @@ final class WaveView extends View {
         float p = base + (dragging ? 0 : rate * (SystemClock.elapsedRealtime() - baseAt)) + slide;
         return Math.max(0, Math.min(1, p));
     }
+
+    /** From let go, 0, to under a finger, 1. */
+    private float grip;
+    private ValueAnimator gripping;
+
+    private void hold(boolean on) {
+        if (dragging == on) return;
+        dragging = on;
+        if (gripping != null) gripping.cancel();
+        gripping = ValueAnimator.ofFloat(grip, on ? 1 : 0);
+        gripping.setDuration(on ? 180 : 320);
+        gripping.setInterpolator(Motion.SOFT);
+        gripping.addUpdateListener(a -> {
+            grip = (float) a.getAnimatedValue();
+            invalidate();
+        });
+        gripping.start();
+    }
+
+    private float held(float free, float under) { return free + (under - free) * grip; }
 
     private void drag(MotionEvent e) {
         if (slider != null) slider.cancel();
@@ -267,18 +295,18 @@ final class WaveView extends View {
         switch (e.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
             case MotionEvent.ACTION_MOVE:
-                dragging = true;
+                hold(true);
                 drag(e);
                 onDrag.to(base, false);
                 break;
             case MotionEvent.ACTION_UP:
-                dragging = false;
+                hold(false);
                 drag(e);
                 holdUntil = SystemClock.elapsedRealtime() + 700;
                 onDrag.to(base, true);
                 break;
             case MotionEvent.ACTION_CANCEL:
-                dragging = false;
+                hold(false);
                 break;
             default:
                 return true;
@@ -294,12 +322,14 @@ final class WaveView extends View {
         else if (kind == GLASS) drawGlass(canvas);
         else if (kind == SOUND) drawSound(canvas);
         else if (kind == COLOURS) drawColours(canvas);
+        else if (kind == DOT) drawDot(canvas);
+        else if (kind == OUTLINE) drawOutline(canvas);
         else drawWave(canvas);
     }
 
     /** One line that fills up. */
     private void drawSimple(Canvas canvas) {
-        float w = getWidth(), mid = getHeight() / 2f, half = (dragging ? 4 : 2.5f) * d;
+        float w = getWidth(), mid = getHeight() / 2f, half = held(2.5f, 4) * d;
         float at = 2 * half + now() * (w - 2 * half);
         paint.setStyle(Paint.Style.FILL);
         paint.setColor(track);
@@ -310,7 +340,7 @@ final class WaveView extends View {
 
     /** The sun of the app's icon, going along the horizon. */
     private void drawSun(Canvas canvas) {
-        float w = getWidth(), r = (dragging ? 13 : 11) * d, sky = getHeight() / 2f + 5 * d, stroke = 3 * d;
+        float w = getWidth(), r = held(11, 13) * d, sky = getHeight() / 2f + 5 * Math.min(d, unit), stroke = 3 * d;
         float x = r + now() * (w - 2 * r), wide = r + 6 * d;
 
         canvas.save();
@@ -341,7 +371,7 @@ final class WaveView extends View {
     /** Material 3's thick bar, split by a thin handle that gets thinner under a finger. */
     private void drawMaterial(Canvas canvas) {
         float w = getWidth(), mid = getHeight() / 2f, half = 7.5f * d, gap = 6 * d;
-        float at = 2 * d + now() * (w - 4 * d), thin = (dragging ? 1 : 2) * d;
+        float at = 2 * d + now() * (w - 4 * d), thin = held(2, 1) * d, high = Math.min(15 * d, 17 * unit);
         paint.setStyle(Paint.Style.FILL);
         paint.setColor(active);
         part(canvas, 0, at - gap, mid, half, true);
@@ -349,7 +379,7 @@ final class WaveView extends View {
         part(canvas, at + gap, w, mid, half, false);
         paint.setColor(active);
         if (at + gap < w - 13 * d) canvas.drawCircle(w - 8 * d, mid, 2 * d, paint);
-        canvas.drawRoundRect(at - thin, mid - 15 * d, at + thin, mid + 15 * d, thin, thin, paint);
+        canvas.drawRoundRect(at - thin, mid - high, at + thin, mid + high, thin, thin, paint);
     }
 
     /** Round at the outer end, nearly square next to the handle. */
@@ -364,7 +394,7 @@ final class WaveView extends View {
 
     /** A clear knob. What is under it shows through, blurred. */
     private void drawGlass(Canvas canvas) {
-        float w = getWidth(), mid = getHeight() / 2f, half = 5 * d, wide = 42 * d, high = (dragging ? 16 : 13.6f) * d;
+        float w = getWidth(), mid = getHeight() / 2f, half = 5 * d, wide = 42 * d, high = Math.min(held(13.6f, 16) * d, held(17, 18.5f) * unit);
         float at = now(), left = at * (w - wide), end = at * w;
         shape.rewind();
         shape.addRoundRect(left, mid - high, left + wide, mid + high, high, high, Path.Direction.CW);
@@ -407,7 +437,7 @@ final class WaveView extends View {
     /** Apps can't read another app's sound, so the shape is made up, and always the same for a song. */
     private void drawSound(Canvas canvas) {
         float w = getWidth(), step = (w - 3 * d) / (BARS - 1), wide = Math.min(3 * d, step * 0.62f), round = Math.min(d, wide / 2);
-        float at = now() * w, ground = getHeight() / 2f + 4 * d, grow = dragging ? 1.15f : 1;
+        float at = now() * w, ground = getHeight() / 2f + 4 * Math.min(d, unit), grow = held(1, 1.15f);
         if (tall == null) tall = heights(seed);
         paint.setStyle(Paint.Style.FILL);
         for (int i = 0; i < BARS; i++) {
@@ -434,7 +464,7 @@ final class WaveView extends View {
 
     /** One line that runs through three colours of the cover. */
     private void drawColours(Canvas canvas) {
-        float w = getWidth(), mid = getHeight() / 2f, half = 3 * d, r = (dragging ? 10 : 7.5f) * d;
+        float w = getWidth(), mid = getHeight() / 2f, half = 3 * d, r = held(7.5f, 10) * d;
         float at = r + now() * (w - 2 * r);
         paint.setStyle(Paint.Style.FILL);
         paint.setColor(Scheme.alpha(on, 0x29));
@@ -445,6 +475,31 @@ final class WaveView extends View {
         paint.setShader(null);
         paint.setColor(on);
         canvas.drawCircle(at, mid, r, paint);
+    }
+
+    /** A fine line with a dot on it. */
+    private void drawDot(Canvas canvas) {
+        float w = getWidth(), mid = getHeight() / 2f, half = 1.25f * d, r = held(5.5f, 8) * d;
+        float at = r + now() * (w - 2 * r);
+        paint.setStyle(Paint.Style.FILL);
+        paint.setColor(track);
+        canvas.drawRoundRect(0, mid - half, w, mid + half, half, half, paint);
+        paint.setColor(active);
+        canvas.drawRoundRect(0, mid - half, at, mid + half, half, half, paint);
+        canvas.drawCircle(at, mid, r, paint);
+    }
+
+    /** A hollow bar that fills up inside. */
+    private void drawOutline(Canvas canvas) {
+        float w = getWidth(), mid = getHeight() / 2f, high = held(7.5f, 9) * d, stroke = 1.5f * d;
+        float half = high - 3.5f * d, from = high - half, at = from + 2 * half + now() * (w - 2 * high);
+        paint.setStyle(Paint.Style.STROKE);
+        paint.setStrokeWidth(stroke);
+        paint.setColor(Scheme.alpha(active, 0x99));
+        canvas.drawRoundRect(stroke / 2, mid - high + stroke / 2, w - stroke / 2, mid + high - stroke / 2, high, high, paint);
+        paint.setStyle(Paint.Style.FILL);
+        paint.setColor(active);
+        canvas.drawRoundRect(from, mid - half, at, mid + half, half, half, paint);
     }
 
     private void drawWave(Canvas canvas) {
@@ -463,7 +518,7 @@ final class WaveView extends View {
         paint.setColor(active);
         float start = stroke / 2, end = thumb - gap - stroke / 2;
         if (end > start) {
-            float high = HEIGHT_DP * d * (dragging ? 0 : wave);
+            float high = HEIGHT_DP * d * wave * (1 - grip);
             float shift = shift();
             waveShader.setFloatUniform("ends", start, end);
             waveShader.setFloatUniform("mid", mid);
@@ -480,7 +535,7 @@ final class WaveView extends View {
         }
 
         paint.setStyle(Paint.Style.FILL);
-        float half = (dragging ? 12 : 8) * d;
+        float half = held(8, 12) * d;
         canvas.drawRoundRect(thumb - stroke / 2, mid - half, thumb + stroke / 2, mid + half, stroke / 2, stroke / 2, paint);
     }
 }

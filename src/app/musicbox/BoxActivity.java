@@ -31,6 +31,7 @@ import android.provider.Settings;
 import android.util.Log;
 import android.view.Gravity;
 import android.view.HapticFeedbackConstants;
+import android.view.Display;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
@@ -291,6 +292,34 @@ public class BoxActivity extends Activity implements BoxView.Controls {
         rest.run();
     };
 
+    /** Pictures a second. Only what follows a finger, or a new song, is fast enough to need more. */
+    private static final float CALM_FRAMES = 60;
+    private static final long LIVELY_MS = 2_000;
+    private float frames;
+    private final Runnable calmDown = () -> setFrames(CALM_FRAMES);
+
+    private void setFrames(float wanted) {
+        if (frames == wanted) return;
+        frames = wanted;
+        WindowManager.LayoutParams lp = getWindow().getAttributes();
+        lp.preferredRefreshRate = wanted;
+        getWindow().setAttributes(lp);
+    }
+
+    /** As many as the screen can, for a moment. */
+    private void quicken() {
+        handler.removeCallbacks(calmDown);
+        handler.postDelayed(calmDown, LIVELY_MS);
+        float most = CALM_FRAMES;
+        if (getDisplay() != null) {
+            Display.Mode now = getDisplay().getMode();
+            for (Display.Mode m : getDisplay().getSupportedModes()) {
+                if (m.getPhysicalWidth() == now.getPhysicalWidth()) most = Math.max(most, m.getRefreshRate());
+            }
+        }
+        setFrames(Math.min(most, 120));
+    }
+
     private final Runnable stopWaitingForCover = () -> showSong(true);
 
     @Override protected void onCreate(Bundle state) {
@@ -301,10 +330,7 @@ public class BoxActivity extends Activity implements BoxView.Controls {
 
         level = Prefs.level(this);
         setBrightness(1);
-        // Nothing here moves fast enough to need more.
-        WindowManager.LayoutParams lp = getWindow().getAttributes();
-        lp.preferredRefreshRate = 60;
-        getWindow().setAttributes(lp);
+        setFrames(CALM_FRAMES);
         setContentView(buildUi());
         hideBars();
         getWindow().getDecorView().getViewTreeObserver().registerFrameCommitCallback(() -> drawn = true);
@@ -352,6 +378,7 @@ public class BoxActivity extends Activity implements BoxView.Controls {
         super.onStop();
         visible = false;
         handler.removeCallbacksAndMessages(null);
+        setFrames(CALM_FRAMES);
         box.stopLyrics();
         unregisterReceiver(battery);
         getSystemService(AudioManager.class).removeOnModeChangedListener(calls);
@@ -384,6 +411,7 @@ public class BoxActivity extends Activity implements BoxView.Controls {
 
     /** The first touch after going dark only brings the box back, so it can't skip a song by accident. */
     @Override public boolean dispatchTouchEvent(MotionEvent e) {
+        quicken();
         if (e.getActionMasked() == MotionEvent.ACTION_DOWN) {
             pulling = false;
             swallow = resting;
@@ -772,6 +800,7 @@ public class BoxActivity extends Activity implements BoxView.Controls {
                 }
             }
         }
+        if (box.isPainted() && !box.isShowing(song.title)) quicken();
         box.show(song, controller == null);
         if (box.isFlipped()) findLyrics(song);
         showProgress();

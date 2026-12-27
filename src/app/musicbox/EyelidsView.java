@@ -32,8 +32,8 @@ final class EyelidsView extends View {
     void moveTo(float to, Runnable then) {
         if (move != null) move.cancel();
         move = ValueAnimator.ofFloat(shut, to);
-        move.setDuration(Math.round(120 + 260 * Math.abs(to - shut)));
-        move.setInterpolator(new PathInterpolator(0.3f, 0, 0.1f, 1));
+        move.setDuration(Math.round(180 + 300 * Math.abs(to - shut)));
+        move.setInterpolator(new PathInterpolator(0.3f, 0.15f, 0.2f, 1));
         ValueAnimator mine = move;
         move.addUpdateListener(a -> {
             if (mine != move) return;
