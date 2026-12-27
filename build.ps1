@@ -14,7 +14,8 @@ $pass = 'pass:android'
 $apk = "$out\afterglow.apk"
 $rename = @()
 $manifest = "$PSScriptRoot\AndroidManifest.xml"
-$version = '3.10'
+$version = '3.11'
+$code = '22'
 $sources = @("$PSScriptRoot\src", "$out\gen")
 if ($Friends -or $Test) {
     $key = "$env:USERPROFILE\afterglow-keys\afterglow-friends.jks"
@@ -22,6 +23,12 @@ if ($Friends -or $Test) {
     $apk = "$out\afterglow-friends.apk"
     $rename = @('--rename-manifest-package', 'app.afterglow.friends')
     if (-not (Test-Path $key)) { throw "The friends key is missing: $key" }
+    # Only this copy updates itself from GitHub: a store does that by itself, and doesn't allow this permission.
+    New-Item -ItemType Directory -Force $out | Out-Null
+    $plain = Get-Content $manifest -Raw
+    $manifest = "$out\AndroidManifest-friends.xml"
+    $plain.Replace('    <application ', "    <uses-permission android:name=`"android.permission.REQUEST_INSTALL_PACKAGES`" />`n    <application ") |
+        Set-Content $manifest
 }
 
 function Invoke-Step {
@@ -45,7 +52,7 @@ Invoke-Step "$bt\aapt2.exe" @('compile', '--dir', "$PSScriptRoot\res", '-o', "$o
 Invoke-Step "$bt\aapt2.exe" (@('link', '-o', "$out\raw.apk", '-I', $sdk,
     '--manifest', $manifest, '--java', "$out\gen", '-A', "$PSScriptRoot\assets",
     '--min-sdk-version', '33', '--target-sdk-version', '36',
-    '--version-code', '20', '--version-name', $version, "$out\res.zip") + $rename)
+    '--version-code', $code, '--version-name', $version, "$out\res.zip") + $rename)
 
 $src = (Get-ChildItem $sources -Recurse -Filter *.java).FullName
 Invoke-Step "$jdk\javac.exe" (@('-encoding', 'UTF-8', '-source', '17', '-target', '17', '-Xlint:all,-options,-serial',

@@ -4,7 +4,7 @@
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <!-- Lights the screen for the box, blanks it in a pocket, and keeps the CPU up while the phone locks -->
     <uses-permission android:name="android.permission.WAKE_LOCK" />
-    <!-- Only for lyrics, which are off until turned on -->
+    <!-- For lyrics, which are off until turned on, and to look for updates. build.ps1 adds the permission to install them -->
     <uses-permission android:name="android.permission.INTERNET" />
 
     <application android:label="Afterglow" android:icon="@drawable/ic_app" android:allowBackup="false">
@@ -21,6 +21,13 @@
             android:excludeFromRecents="true" android:showWhenLocked="true"
             android:screenOrientation="portrait"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|uiMode|keyboardHidden" />
+
+        <!-- Hears from Android how an update went -->
+        <receiver android:name=".Updater$Answers" android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
 
         <service android:name=".MediaWatcher" android:exported="true" android:label="Afterglow"
             android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">

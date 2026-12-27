@@ -23,9 +23,11 @@ It works with music apps that show the usual Android media controls. There are n
 - **Three progress bars.** Wave, Simple, or a small Sun that travels along the horizon.
 - **Six clocks,** in 12-hour or 24-hour time, white or in the cover's colour.
 - **Lyrics.** In Cover style, tap the cover to turn it over. Off until you turn it on.
-- **Gestures.** Swipe the cover to skip, or hold it to open your music app.
+- **Lift to show.** Pick up your phone and your music is there. Off until you turn it on.
+- **Gestures.** Swipe the cover to skip, or hold it to open your music app. Pull down with two fingers to shut its eyes: the screen goes black until you touch it.
 - **Message icons.** Small icons for new messages, never what they say. Off until you turn them on.
 - **Quick button.** Turn Afterglow on and off next to Wi-Fi and the torch.
+- **Updates in the app.** Afterglow tells you when there is a new version and what is in it.
 
 <p align="center"><img src="docs/clocks.png" alt="The six clocks: Stacked, Elegant, Half words, Tower, Numerals and Neon"></p>
 
@@ -41,14 +43,21 @@ Afterglow isn't on Google Play. It needs access to notifications to see what is 
 4. Install the APK.
 5. **Turn Play Protect back on straight away.** It protects your phone from harmful apps.
 
-Then open Afterglow. It shows you the two permissions it needs:
+Then open Afterglow. It shows you the first two permissions, the ones it needs:
 
 | Permission | What for |
 |---|---|
 | Notification access | To see which song is playing and control it |
 | Appear on top (display over other apps) | To open by itself when the screen turns off |
+| Install unknown apps | Only if you update from inside the app. It asks the first time |
 
 If Android says the notification setting is restricted, open **Settings → Apps → Afterglow**, tap **⋮** and choose **Allow restricted settings**.
+
+## Update
+
+From 3.11 on, open Afterglow and tap **See** when a new version is there. You can also look for one under **Settings → Check for updates**. Your settings stay as they are.
+
+On 3.10 or older, download the APK above once more and install it over the old one.
 
 ## Use
 
@@ -68,7 +77,9 @@ To save the most, set **Settings → Auto off** to **Each song, 20 s**. It shows
 
 ## Privacy
 
-- Afterglow goes online only for lyrics, and only while they are showing. It then sends the song's title, artist, album and length to [lrclib.net](https://lrclib.net).
+- Afterglow goes online for two things only:
+  - **Lyrics,** only while they are showing. It then sends the song's title, artist, album and length to [lrclib.net](https://lrclib.net).
+  - **Updates,** at most once a day by itself, when you open its settings. It asks GitHub for the newest version and sends nothing about you or your music.
 - It never reads what your notifications say, and it doesn't collect anything about you.
 
 ## Build it yourself

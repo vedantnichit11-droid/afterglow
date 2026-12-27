@@ -7,7 +7,8 @@ import android.text.format.DateFormat;
 final class Prefs {
     static final String ENABLED = "enabled", CLOCK = "clock", DIM = "dim", CHARGING_ONLY = "charging_only",
             HALO = "halo", TINT = "tint", TILE_ADDED = "tile_added", GUIDE_SEEN = "guide_seen", LYRICS = "lyrics",
-            HOURS24 = "hours24", MESSAGES = "messages", SAVER = "saver";
+            HOURS24 = "hours24", MESSAGES = "messages", SAVER = "saver",
+            LIFT = "lift";
 
     private Prefs() {}
 
@@ -52,6 +53,21 @@ final class Prefs {
 
     /** Follows the phone until chosen in the app. */
     static boolean hours24(Context c) { return p(c).getBoolean(HOURS24, DateFormat.is24HourFormat(c)); }
+
+    /** The version whose news were shown last, 0 before 3.11. */
+    static long newsSeen(Context c) { return p(c).getLong("news_seen", 0); }
+    static void setNewsSeen(Context c, long version) { p(c).edit().putLong("news_seen", version).apply(); }
+
+    /** What GitHub last said about the newest version, and when. Null before the first time. */
+    static String release(Context c) { return p(c).getString("release", null); }
+    static long lookedAt(Context c) { return p(c).getLong("looked_at", 0); }
+    static void setRelease(Context c, String answer, long at) {
+        p(c).edit().putString("release", answer).putLong("looked_at", at).apply();
+    }
+
+    /** When an update was handed to Android, 0 if none is. Written at once: the app is closed for it. */
+    static long updating(Context c) { return p(c).getLong("updating", 0); }
+    static void setUpdating(Context c, long at) { p(c).edit().putLong("updating", at).commit(); }
 
     /** One of the WaveView kinds of progress bar. */
     static int bar(Context c) { return p(c).getInt("bar", WaveView.WAVY); }

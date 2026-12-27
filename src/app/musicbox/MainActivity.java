@@ -19,6 +19,8 @@ import android.os.Handler;
 import android.os.Looper;
 import android.provider.Settings;
 import android.service.quicksettings.TileService;
+import android.text.SpannableString;
+import android.text.style.BulletSpan;
 import android.view.Gravity;
 import android.view.HapticFeedbackConstants;
 import android.view.View;
@@ -50,7 +52,8 @@ public class MainActivity extends Activity {
     private Ui ui;
     private HeroView hero;
     private TextView status;
-    private View permissions, access, blocked, overlay;
+    private View permissions, access, blocked, overlay, update;
+    private TextView versionLine;
     private static final int LOOK = 0, CLOCK = 1, SETTINGS = 2;
     private static final String[] TAB_NAMES = {"Look", "Clock", "Settings"};
     private TextView[] styles, bars;
@@ -104,6 +107,9 @@ public class MainActivity extends Activity {
         LinearLayout col = new LinearLayout(this);
         col.setOrientation(LinearLayout.VERTICAL);
         col.setPadding(dp(16), 0, dp(16), dp(16));
+        update = group(action(R.drawable.ic_update, "", "", "See", this::showUpdate));
+        add(col, update, 0);
+        ((LinearLayout.LayoutParams) update.getLayoutParams()).bottomMargin = dp(12);
         // Things to compare come first, so they fit on one screen with the picture.
         add(col, permissions, 0);
         ((LinearLayout.LayoutParams) permissions.getLayoutParams()).bottomMargin = dp(12);
@@ -140,8 +146,13 @@ public class MainActivity extends Activity {
         add(settings, pair(toggle(R.drawable.ic_bright, "Auto dim", "After 10 seconds", Prefs.DIM),
                 toggle(R.drawable.ic_bolt, "Charging only", "Dark if unplugged", Prefs.CHARGING_ONLY)), 6);
         add(settings, heading("More"), 16);
-        quickButton().view.setMinimumHeight(dp(64));
-        add(settings, quick.view, 6);
+        quickButton();
+        if (Lift.isPossible(this)) {
+            add(settings, pair(toggle(R.drawable.ic_lift, "Lift to show", "When picked up", Prefs.LIFT), quick), 6);
+        } else {
+            quick.view.setMinimumHeight(dp(64));
+            add(settings, quick.view, 6);
+        }
 
         privacy = text("", 13, Fonts.REGULAR, ui.quiet);
         privacy.setGravity(Gravity.CENTER);
@@ -150,8 +161,13 @@ public class MainActivity extends Activity {
         LinearLayout links = row();
         links.setGravity(Gravity.CENTER);
         links.addView(link("How it works", this::showGuide));
-        links.addView(link("Open source licences", this::showLicences));
+        links.addView(link("What's new", this::showNews));
+        links.addView(link("Licences", this::showLicences));
         add(settings, links, 6);
+        versionLine = link("", () -> Updater.look(this, true));
+        versionLine.setGravity(Gravity.CENTER);
+        versionLine.setPadding(dp(14), dp(4), dp(14), dp(14));
+        add(settings, versionLine, 0);
         pick(styles, Prefs.style(this));
         pick(bars, Prefs.bar(this));
 
@@ -176,10 +192,16 @@ public class MainActivity extends Activity {
         super.onResume();
         refresh();
         handler.post(follow);
+        if (Updater.isPossible(this)) {
+            Updater.listener = this::showUpdates;
+            Updater.lookDaily(this);
+        }
+        showUpdates();
     }
 
     @Override protected void onPause() {
         handler.removeCallbacks(follow);
+        Updater.listener = null;
         super.onPause();
     }
 
@@ -200,7 +222,7 @@ public class MainActivity extends Activity {
         String words = tab == LOOK ? Prefs.is(this, Prefs.LYRICS)
                 ? "To find lyrics, Afterglow sends the song's title, artist, album and length to lrclib.net. "
                 + "It only does this while lyrics are showing."
-                : "While lyrics are off, Afterglow never goes online. What you play stays on your phone."
+                : "While lyrics are off, what you play stays on your phone."
                 : tab == CLOCK && MessageIcons.wanted(this)
                 ? "Message icons only look at which app a notification is from, not what it says." : "";
         privacy.setText(words);
@@ -226,7 +248,13 @@ public class MainActivity extends Activity {
         status.setText(!a || !o ? "Turn on the permissions below"
                 : Prefs.is(this, Prefs.ENABLED) ? "Play a song, then press power"
                 : "Turned off");
-        if (a && o && !Prefs.is(this, Prefs.GUIDE_SEEN)) showGuide();
+        if (!a || !o) return;
+        if (!Prefs.is(this, Prefs.GUIDE_SEEN)) {
+            Prefs.setNewsSeen(this, Updater.self(this).getLongVersionCode()); // all of it is new to them
+            showGuide();
+        } else if (Prefs.newsSeen(this) < Updater.self(this).getLongVersionCode()) {
+            showNews();
+        }
     }
 
     @Override protected void onDestroy() {
@@ -629,15 +657,11 @@ public class MainActivity extends Activity {
     /** Only what can't be guessed from the settings themselves. */
     private void showGuide() {
         Prefs.set(this, Prefs.GUIDE_SEEN, true);
-        LinearLayout col = new LinearLayout(this);
-        col.setOrientation(LinearLayout.VERTICAL);
-        col.setPadding(dp(8), dp(24), dp(8), 0);
-        TextView title = text("How it works", 23, Fonts.BOLD, ui.on);
-        title.setPadding(dp(16), 0, dp(16), dp(8));
-        col.addView(title);
+        LinearLayout col = popupColumn("How it works");
         col.addView(item(R.drawable.ic_play, "Play a song, press power", "Your music shows on a black screen"));
         col.addView(item(R.drawable.ic_power, "Tap the black part", "To get to your lock screen"));
         col.addView(item(R.drawable.ic_note, "Swipe the cover to skip", "Hold it to open your music app"));
+        col.addView(item(R.drawable.ic_eyelid, "Pull down with two fingers", "To shut its eyes. A touch opens them"));
         col.addView(item(R.drawable.ic_timer, "Save more battery", "Auto off turns it black after a while"));
         String name = "Quick button", why = "On and off, next to Wi-Fi and torch";
         col.addView(Prefs.is(this, Prefs.TILE_ADDED) ? item(R.drawable.ic_tile, name, why)
@@ -651,13 +675,87 @@ public class MainActivity extends Activity {
         showPopup(col, "Got it");
     }
 
-    private void showPopup(View content, String button) {
+    /** What this version brought. Shown once after an update. */
+    private void showNews() {
+        Prefs.setNewsSeen(this, Updater.self(this).getLongVersionCode());
+        LinearLayout col = popupColumn("New in " + Updater.self(this).versionName);
+        if (Lift.isPossible(this)) {
+            col.addView(item(R.drawable.ic_lift, "Lift to show", "Pick up your phone and your music is there. Turn it on in Settings"));
+        }
+        col.addView(item(R.drawable.ic_eyelid, "Shut its eyes", "Pull down with two fingers and it goes black. A touch opens them"));
+        if (Updater.isPossible(this)) {
+            col.addView(item(R.drawable.ic_update, "Updates in the app", "Afterglow tells you when there is a new version, and what's in it"));
+        }
+        showPopup(col, "Got it");
+    }
+
+    // ---- updates ----
+
+    private void showUpdates() {
+        boolean possible = Updater.isPossible(this);
+        Release r = possible ? Updater.newer : null;
+        update.setVisibility(r == null ? View.GONE : View.VISIBLE);
+        if (r != null) {
+            LinearLayout card = (LinearLayout) ((LinearLayout) update).getChildAt(0), words = (LinearLayout) card.getChildAt(1);
+            ((TextView) words.getChildAt(0)).setText("Afterglow " + r.version + " is here");
+            ((TextView) words.getChildAt(1)).setText(Updater.state == Updater.LOADING ? "Downloading, " + Updater.percent + "%"
+                    : Updater.state == Updater.INSTALLING ? "Your phone is getting it ready"
+                    : Updater.said != null ? Updater.said : "See what's new and update");
+            card.getChildAt(2).setVisibility(Updater.state == Updater.IDLE ? View.VISIBLE : View.GONE);
+        }
+        String version = "Version " + Updater.self(this).versionName;
+        versionLine.setText(!possible ? version : version + "  \u00b7  " + (Updater.state == Updater.LOOKING ? "Checking\u2026"
+                : r != null ? "Update available" : Updater.said != null ? Updater.said : "Check for updates"));
+        versionLine.setClickable(possible);
+    }
+
+    private void showUpdate() {
+        Release r = Updater.newer;
+        if (r == null || Updater.state != Updater.IDLE) return;
+        LinearLayout col = popupColumn("New in " + r.version);
+        for (String line : r.news) {
+            SpannableString point = new SpannableString(line);
+            point.setSpan(new BulletSpan(dp(10)), 0, line.length(), 0);
+            TextView t = text("", 15, Fonts.REGULAR, ui.on);
+            t.setText(point);
+            t.setPadding(dp(16), dp(6), dp(16), dp(6));
+            col.addView(t);
+        }
+        boolean allowed = getPackageManager().canRequestPackageInstalls();
+        TextView note = text(allowed ? "Downloads " + Math.max(1, r.size / 1_000) + " KB from GitHub. Your settings stay as they are."
+                : "First, let Afterglow install its own updates on the next page. Then come back and tap See again.",
+                13, Fonts.REGULAR, ui.quiet);
+        note.setPadding(dp(16), dp(10), dp(16), 0);
+        col.addView(note);
+        showPopup(col, allowed ? "Update" : "Continue", "Later", () -> {
+            if (allowed) Updater.install(this);
+            else open(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + getPackageName())),
+                    new Intent(Settings.ACTION_SECURITY_SETTINGS));
+        });
+    }
+
+    private LinearLayout popupColumn(String name) {
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        col.setPadding(dp(8), dp(24), dp(8), 0);
+        TextView title = text(name, 23, Fonts.BOLD, ui.on);
+        title.setPadding(dp(16), 0, dp(16), dp(8));
+        col.addView(title);
+        return col;
+    }
+
+    private void showPopup(View content, String button) { showPopup(content, button, null, () -> {}); }
+
+    private void showPopup(View content, String button, String other, Runnable onClick) {
+        if (popup != null) popup.dismiss();
         ScrollView s = new ScrollView(this);
         s.addView(content);
-        popup = new AlertDialog.Builder(this).setView(s).setPositiveButton(button, null).create();
+        popup = new AlertDialog.Builder(this).setView(s).setPositiveButton(button, (d, which) -> onClick.run())
+                .setNegativeButton(other, null).create();
         popup.getWindow().setBackgroundDrawable(shape(ui.card, 28, 28));
         popup.show();
         popup.getButton(AlertDialog.BUTTON_POSITIVE).setTextColor(ui.primary);
+        popup.getButton(AlertDialog.BUTTON_NEGATIVE).setTextColor(ui.primary);
     }
 
     private TextView link(String name, Runnable onClick) {

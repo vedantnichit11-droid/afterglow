@@ -64,8 +64,13 @@ public class BoxActivity extends Activity implements BoxView.Controls {
 
     /** True if the box went dark by itself after showing a song, so it may come back with the next one. */
     static boolean awaitsSong() {
-        return current != null && current.resting && !current.pausedDark
+        return current != null && current.resting && !current.pausedDark && !current.eyesShut
                 && Prefs.offAfter(current) == Prefs.EACH_SONG;
+    }
+
+    /** Picked up while dark, before the screen went off. */
+    static void lifted() {
+        if (current != null && current.visible && current.resting) current.stir();
     }
 
     /** True once the box is open and drawn. */
@@ -135,6 +140,13 @@ public class BoxActivity extends Activity implements BoxView.Controls {
     private int driftX, driftY, iconsTop;
     private TextView charging;
     private View curtain;
+    private EyelidsView eyelids;
+    /** Shut by hand: a new song doesn't open them. */
+    private boolean eyesShut;
+    /** Two fingers are on the screen, or one of them still is; where they began, and where and when they were last. */
+    private boolean pulling;
+    private float pullFrom, pullAt, pullSpeed;
+    private long pullTime;
     private volatile boolean drawn;
 
     private final MediaController.Callback mediaCallback = new MediaController.Callback() {
@@ -222,18 +234,23 @@ public class BoxActivity extends Activity implements BoxView.Controls {
      */
     private final Runnable rest = new Runnable() {
         @Override public void run() {
-            resting = true;
-            handler.removeCallbacks(dim);
-            handler.removeCallbacks(settle);
-            handler.removeCallbacks(tick);
-            box.setCalm(true);
-            box.stopLyrics();
-            getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            goDark();
             curtain.setAlpha(0);
             curtain.setVisibility(View.VISIBLE);
             curtain.animate().alpha(1).setDuration(800).withEndAction(() -> setBrightness(0));
         }
     };
+
+    private void goDark() {
+        resting = true;
+        handler.removeCallbacks(dim);
+        handler.removeCallbacks(settle);
+        handler.removeCallbacks(tick);
+        box.setCalm(true);
+        box.stopLyrics();
+        getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        if (!preview) MediaWatcher.boxWentDark();
+    }
 
     /** Whoever is reading the lyrics isn't done yet. */
     private final Runnable restAfterSong = new Runnable() {
@@ -349,21 +366,74 @@ public class BoxActivity extends Activity implements BoxView.Controls {
     /** The first touch after going dark only brings the box back, so it can't skip a song by accident. */
     @Override public boolean dispatchTouchEvent(MotionEvent e) {
         if (e.getActionMasked() == MotionEvent.ACTION_DOWN) {
+            pulling = false;
             swallow = resting;
             opening = null; // back on the box, so the phone wasn't unlocked
             openingKey = null;
         }
-        if (!swallow) return super.dispatchTouchEvent(e);
-        if (resting) stir();
+        if (swallow) {
+            if (resting) stir();
+            return true;
+        }
+        if (!pulling && e.getActionMasked() == MotionEvent.ACTION_POINTER_DOWN && e.getPointerCount() == 2 && !resting) {
+            // The first finger may have begun a tap or a swipe on something.
+            MotionEvent cancel = MotionEvent.obtain(e);
+            cancel.setAction(MotionEvent.ACTION_CANCEL);
+            super.dispatchTouchEvent(cancel);
+            cancel.recycle();
+            pulling = true;
+            pullFrom = pullAt = middle(e);
+            pullTime = e.getEventTime();
+            pullSpeed = 0;
+            return true;
+        }
+        if (!pulling) return super.dispatchTouchEvent(e);
+        pull(e);
         return true;
+    }
+
+    private static float middle(MotionEvent e) { return (e.getY(0) + e.getY(1)) / 2; }
+
+    /** Two fingers down the screen pull the eyelids shut. */
+    private void pull(MotionEvent e) {
+        if (pullFrom < 0) return; // decided: waits for the last finger to go
+        float way = getWindow().getDecorView().getHeight() * 0.4f;
+        if (e.getActionMasked() == MotionEvent.ACTION_MOVE && e.getPointerCount() >= 2) {
+            float y = middle(e);
+            long ms = e.getEventTime() - pullTime;
+            if (ms > 0) pullSpeed = 0.6f * (y - pullAt) / ms + 0.4f * pullSpeed;
+            pullAt = y;
+            pullTime = e.getEventTime();
+            eyelids.setShut(0.9f * (y - pullFrom) / way); // the rest of the way is theirs
+        } else if (e.getActionMasked() == MotionEvent.ACTION_POINTER_UP || e.getActionMasked() == MotionEvent.ACTION_UP
+                || e.getActionMasked() == MotionEvent.ACTION_CANCEL) {
+            float went = (pullAt - pullFrom) / way;
+            boolean flung = pullSpeed > 0.5f * getResources().getDisplayMetrics().density && went > 0.1f;
+            boolean shut = e.getActionMasked() != MotionEvent.ACTION_CANCEL && (went > 0.45f || flung) && pullSpeed > -0.2f;
+            pullFrom = -1;
+            if (shut) shutEyes();
+            else eyelids.moveTo(0, () -> {});
+        }
+    }
+
+    private void shutEyes() {
+        for (Runnable r : new Runnable[]{hush, rest, restAfterSong, restPaused}) handler.removeCallbacks(r);
+        eyesShut = true;
+        pausedDark = false;
+        goDark();
+        eyelids.moveTo(1, () -> {
+            if (preview) dismiss();
+            else setBrightness(0);
+        });
     }
 
     @Override public void onUserInteraction() {
         super.onUserInteraction();
-        stir();
+        if (!eyesShut) stir(); // the volume buttons work with the eyes shut
     }
 
     private void dismiss() {
+        if (!preview) MediaWatcher.boxIsNotDark();
         if (!isFinishing()) finish();
     }
 
@@ -385,12 +455,18 @@ public class BoxActivity extends Activity implements BoxView.Controls {
         if (resting) {
             resting = false;
             pausedDark = false;
+            if (!preview) MediaWatcher.boxIsNotDark();
+            if (eyesShut) eyelids.moveTo(0, () -> {});
+            eyesShut = false;
             box.setQuiet(false);
             curtain.animate().cancel();
             curtain.setVisibility(View.GONE);
             handler.removeCallbacks(tick);
             handler.post(tick);
             showState();
+            // Without a touch, Android would still switch off when the last one is long enough ago.
+            getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            handler.postDelayed(this::showState, 1_000);
         }
         setBrightness(1);
         box.setCalm(false);
@@ -718,6 +794,8 @@ public class BoxActivity extends Activity implements BoxView.Controls {
         curtain.setBackgroundColor(Color.BLACK);
         curtain.setVisibility(View.GONE);
         root.addView(curtain, new FrameLayout.LayoutParams(-1, -1));
+        eyelids = new EyelidsView(this);
+        root.addView(eyelids, new FrameLayout.LayoutParams(-1, -1));
         return root;
     }
 
