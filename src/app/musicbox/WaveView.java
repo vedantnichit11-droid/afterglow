@@ -2,8 +2,11 @@ package app.musicbox;
 
 import android.animation.ValueAnimator;
 import android.content.Context;
+import android.graphics.BlurMaskFilter;
 import android.graphics.Canvas;
+import android.graphics.LinearGradient;
 import android.graphics.Paint;
+import android.graphics.Path;
 import android.graphics.RadialGradient;
 import android.graphics.RuntimeShader;
 import android.graphics.Shader;
@@ -13,6 +16,8 @@ import android.view.MotionEvent;
 import android.view.View;
 import android.view.animation.PathInterpolator;
 
+import java.util.Random;
+
 /**
  * The song's progress. Glides forward with the song, slides to a new place after a skip, and can be dragged.
  * Material's wavy line waves while playing and flattens when paused. The other kinds only move with the song.
@@ -20,8 +25,8 @@ import android.view.animation.PathInterpolator;
 final class WaveView extends View {
     interface OnDrag { void to(float progress, boolean done); }
 
-    static final int WAVY = 0, SIMPLE = 1, SUN = 2;
-    static final String[] KIND_NAMES = {"Wave", "Simple", "Sun"};
+    static final int WAVY = 0, SIMPLE = 1, SUN = 2, MATERIAL = 3, GLASS = 4, SOUND = 5, COLOURS = 6;
+    static final String[] KIND_NAMES = {"Wave", "Simple", "Sun", "Material", "Glass", "Waveform", "Colours"};
 
     /**
      * 20 frames a second is smooth at full speed. Every frame costs the phone about the same, however
@@ -60,13 +65,16 @@ final class WaveView extends View {
             """;
 
     private final Paint wavePaint = new Paint();
+    private final Path shape = new Path();
+    private BlurMaskFilter haze;
     private final RuntimeShader waveShader = new RuntimeShader(WAVE);
     /** Width of the smoothed edge, in this view's pixels. */
     private float soft = 1;
     private final OnDrag onDrag;
-    private final int kind = Prefs.bar(getContext());
-    private final float d = getResources().getDisplayMetrics().density;
-    private int active = 0xFFFFFFFF, track = 0x40FFFFFF;
+    private final int kind;
+    private final float d;
+    /** The text's colour, white on black, and three colours of the cover. */
+    private int active = 0xFFFFFFFF, track = 0x40FFFFFF, on = 0xFFFFFFFF, first, second, third;
     private float wave;
     /** Where the song was (0..1) at a moment, and how far it moves each millisecond. */
     private float base, rate;
@@ -80,6 +88,8 @@ final class WaveView extends View {
     /** From full speed, 1, to the slow wave, 0. */
     private float pace = 1;
     private long holdUntil;
+    private int seed;
+    private float[] tall;
     private ValueAnimator settle;
 
     private final Runnable firstSweep = this::sweepWhenLit;
@@ -92,16 +102,40 @@ final class WaveView extends View {
         }
     };
 
-    WaveView(Context c, OnDrag onDrag) {
+    WaveView(Context c, OnDrag onDrag) { this(c, Prefs.bar(c), 1, onDrag); }
+
+    /** A small picture of one kind. */
+    static WaveView sample(Context c, int kind) {
+        WaveView v = new WaveView(c, kind, 0.7f, (to, done) -> {});
+        v.setStill(kind == SUN ? 0.5f : 0.6f);
+        v.soft = 1;
+        return v;
+    }
+
+    private WaveView(Context c, int kind, float scale, OnDrag onDrag) {
         super(c);
+        this.kind = kind;
         this.onDrag = onDrag;
+        d = getResources().getDisplayMetrics().density * scale;
         setContentDescription("Song position");
     }
 
-    void setColors(int active, int track) {
+    void setColors(int active, int track, int on, int first, int second, int third) {
         this.active = active;
         this.track = track;
+        this.on = on;
+        this.first = first;
+        this.second = second;
+        this.third = third;
         invalidate();
+    }
+
+    /** Each song has a waveform of its own. */
+    void setSong(int seed) {
+        if (this.seed == seed) return;
+        this.seed = seed;
+        tall = null;
+        if (kind == SOUND) invalidate();
     }
 
     void setSeekable(boolean on) { seekable = on; }
@@ -256,6 +290,10 @@ final class WaveView extends View {
     @Override protected void onDraw(Canvas canvas) {
         if (kind == SIMPLE) drawSimple(canvas);
         else if (kind == SUN) drawSun(canvas);
+        else if (kind == MATERIAL) drawMaterial(canvas);
+        else if (kind == GLASS) drawGlass(canvas);
+        else if (kind == SOUND) drawSound(canvas);
+        else if (kind == COLOURS) drawColours(canvas);
         else drawWave(canvas);
     }
 
@@ -298,6 +336,115 @@ final class WaveView extends View {
         paint.setStrokeWidth(2 * d);
         paint.setColor(Scheme.alpha(active, 0x70));
         canvas.drawLine(x - 6 * d, y + 5 * d, x + 6 * d, y + 5 * d, paint);
+    }
+
+    /** Material 3's thick bar, split by a thin handle that gets thinner under a finger. */
+    private void drawMaterial(Canvas canvas) {
+        float w = getWidth(), mid = getHeight() / 2f, half = 7.5f * d, gap = 6 * d;
+        float at = 2 * d + now() * (w - 4 * d), thin = (dragging ? 1 : 2) * d;
+        paint.setStyle(Paint.Style.FILL);
+        paint.setColor(active);
+        part(canvas, 0, at - gap, mid, half, true);
+        paint.setColor(Scheme.alpha(active, 0x42));
+        part(canvas, at + gap, w, mid, half, false);
+        paint.setColor(active);
+        if (at + gap < w - 13 * d) canvas.drawCircle(w - 8 * d, mid, 2 * d, paint);
+        canvas.drawRoundRect(at - thin, mid - 15 * d, at + thin, mid + 15 * d, thin, thin, paint);
+    }
+
+    /** Round at the outer end, nearly square next to the handle. */
+    private void part(Canvas canvas, float from, float to, float mid, float half, boolean leftIsOuter) {
+        if (to - from < 1) return;
+        float outer = Math.min(7 * d, (to - from) / 2), inner = Math.min(2 * d, (to - from) / 2);
+        float l = leftIsOuter ? outer : inner, r = leftIsOuter ? inner : outer;
+        shape.rewind();
+        shape.addRoundRect(from, mid - half, to, mid + half, new float[]{l, l, r, r, r, r, l, l}, Path.Direction.CW);
+        canvas.drawPath(shape, paint);
+    }
+
+    /** A clear knob. What is under it shows through, blurred. */
+    private void drawGlass(Canvas canvas) {
+        float w = getWidth(), mid = getHeight() / 2f, half = 5 * d, wide = 42 * d, high = (dragging ? 16 : 13.6f) * d;
+        float at = now(), left = at * (w - wide), end = at * w;
+        shape.rewind();
+        shape.addRoundRect(left, mid - high, left + wide, mid + high, high, high, Path.Direction.CW);
+
+        canvas.save();
+        canvas.clipOutPath(shape);
+        glassTrack(canvas, w, mid, half, end);
+        canvas.restore();
+        canvas.save();
+        canvas.clipPath(shape);
+        if (haze == null) haze = new BlurMaskFilter(4 * d, BlurMaskFilter.Blur.NORMAL);
+        paint.setMaskFilter(haze);
+        glassTrack(canvas, w, mid, half, end);
+        paint.setMaskFilter(null);
+        canvas.restore();
+
+        paint.setColor(0xFFFFFFFF); // the gradients bring the colour, this the strength
+        paint.setShader(new LinearGradient(0, mid - high, 0, mid + high,
+                new int[]{Scheme.alpha(on, 0x57), Scheme.alpha(on, 0x1A), Scheme.alpha(on, 0x2E), Scheme.alpha(on, 0x60)},
+                new float[]{0, 0.45f, 0.8f, 1}, Shader.TileMode.CLAMP));
+        canvas.drawPath(shape, paint);
+        paint.setShader(null);
+        paint.setStyle(Paint.Style.STROKE);
+        paint.setStrokeWidth(d);
+        paint.setColor(Scheme.alpha(on, 0x8C));
+        canvas.drawRoundRect(left + d / 2, mid - high + d / 2, left + wide - d / 2, mid + high - d / 2, high, high, paint);
+    }
+
+    private void glassTrack(Canvas canvas, float w, float mid, float half, float end) {
+        paint.setStyle(Paint.Style.FILL);
+        paint.setColor(Scheme.alpha(on, 0x30));
+        canvas.drawRoundRect(0, mid - half, w, mid + half, half, half, paint);
+        if (end < 1) return;
+        paint.setColor(on);
+        canvas.drawRoundRect(0, mid - half, end, mid + half, half, half, paint);
+    }
+
+    private static final int BARS = 60;
+
+    /** Apps can't read another app's sound, so the shape is made up, and always the same for a song. */
+    private void drawSound(Canvas canvas) {
+        float w = getWidth(), step = (w - 3 * d) / (BARS - 1), wide = Math.min(3 * d, step * 0.62f), round = Math.min(d, wide / 2);
+        float at = now() * w, ground = getHeight() / 2f + 4 * d, grow = dragging ? 1.15f : 1;
+        if (tall == null) tall = heights(seed);
+        paint.setStyle(Paint.Style.FILL);
+        for (int i = 0; i < BARS; i++) {
+            float x = i * step, h = tall[i] * d * grow;
+            boolean past = x + wide / 2 <= at;
+            paint.setColor(past ? active : Scheme.alpha(on, 0x4D));
+            canvas.drawRoundRect(x, ground - h, x + wide, ground, round, round, paint);
+            paint.setColor(past ? Scheme.alpha(active, 0x66) : Scheme.alpha(on, 0x1F));
+            canvas.drawRoundRect(x, ground + 1.5f * d, x + wide, ground + 1.5f * d + h * 0.45f, round, round, paint);
+        }
+    }
+
+    /** Louder and quieter parts with loose beats in them, up to 18 dp. */
+    private static float[] heights(int seed) {
+        Random beats = new Random(seed);
+        double from = beats.nextFloat() * 6;
+        float[] all = new float[BARS];
+        for (int i = 0; i < BARS; i++) {
+            double part = 0.45 + 0.55 * Math.abs(Math.sin(i * 0.19 + from)), beat = 0.35 + 0.65 * beats.nextFloat();
+            all[i] = (float) (3 + 15 * beat * part * Math.min(1, Math.min(i + 3, BARS + 2 - i) / 8.0));
+        }
+        return all;
+    }
+
+    /** One line that runs through three colours of the cover. */
+    private void drawColours(Canvas canvas) {
+        float w = getWidth(), mid = getHeight() / 2f, half = 3 * d, r = (dragging ? 10 : 7.5f) * d;
+        float at = r + now() * (w - 2 * r);
+        paint.setStyle(Paint.Style.FILL);
+        paint.setColor(Scheme.alpha(on, 0x29));
+        canvas.drawRoundRect(0, mid - half, w, mid + half, half, half, paint);
+        paint.setColor(0xFFFFFFFF);
+        paint.setShader(new LinearGradient(0, 0, w, 0, new int[]{first, second, third}, null, Shader.TileMode.CLAMP));
+        canvas.drawRoundRect(0, mid - half, at, mid + half, half, half, paint);
+        paint.setShader(null);
+        paint.setColor(on);
+        canvas.drawCircle(at, mid, r, paint);
     }
 
     private void drawWave(Canvas canvas) {

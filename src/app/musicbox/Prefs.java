@@ -73,6 +73,14 @@ final class Prefs {
     static int bar(Context c) { return p(c).getInt("bar", WaveView.WAVY); }
     static void setBar(Context c, int v) { p(c).edit().putInt("bar", v).apply(); }
 
+    /** One of the CoverArt shapes. */
+    static int cover(Context c) { return p(c).getInt("cover", CoverArt.ROUND); }
+    static void setCover(Context c, int v) { p(c).edit().putInt("cover", v).apply(); }
+
+    /** One of the MorphButton looks. */
+    static int buttons(Context c) { return p(c).getInt("buttons", MorphButton.PILLS); }
+    static void setButtons(Context c, int v) { p(c).edit().putInt("buttons", v).apply(); }
+
     /** One of the BoxView styles. */
     static int style(Context c) { return p(c).getInt("style", BoxView.FILLED); }
     static void setStyle(Context c, int v) { p(c).edit().putInt("style", v).apply(); }

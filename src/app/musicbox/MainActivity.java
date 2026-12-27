@@ -7,6 +7,7 @@ import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.res.ColorStateList;
+import android.graphics.Bitmap;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
@@ -44,7 +45,9 @@ public class MainActivity extends Activity {
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Runnable follow = new Runnable() {
         @Override public void run() {
-            hero.show(Song.of(MediaWatcher.current(MainActivity.this)));
+            Song song = Song.of(MediaWatcher.current(MainActivity.this));
+            hero.show(song);
+            showSamples(song.cover);
             handler.postDelayed(this, 1_000);
         }
     };
@@ -56,8 +59,10 @@ public class MainActivity extends Activity {
     private TextView versionLine;
     private static final int LOOK = 0, CLOCK = 1, SETTINGS = 2;
     private static final String[] TAB_NAMES = {"Look", "Clock", "Settings"};
-    private TextView[] styles, bars;
-    private LinearLayout[] faces;
+    private TextView[] styles;
+    private CoverView[] samples;
+    private Bitmap lastCover, sampled;
+    private TextView coverLight, clockLight;
     private LinearLayout facePicker;
     private M3Switch enabled;
     private Tile quick, lyrics, messages;
@@ -121,10 +126,14 @@ public class MainActivity extends Activity {
         }
         LinearLayout look = pages[LOOK], times = pages[CLOCK], settings = pages[SETTINGS];
 
-        add(look, heading("Album"), 0);
+        add(look, heading("Style"), 0);
         add(look, stylePicker(), 6);
+        add(look, heading("Cover"), 16);
+        add(look, coverPicker(), 6);
         add(look, heading("Progress bar"), 16);
         add(look, barPicker(), 6);
+        add(look, heading("Buttons"), 16);
+        add(look, buttonPicker(), 6);
         lyrics = new Tile(R.drawable.ic_lyrics, "Lyrics");
         lyrics.view.setOnClickListener(v -> {
             Prefs.set(this, Prefs.LYRICS, !Prefs.is(this, Prefs.LYRICS));
@@ -169,7 +178,6 @@ public class MainActivity extends Activity {
         versionLine.setPadding(dp(14), dp(4), dp(14), dp(14));
         add(settings, versionLine, 0);
         pick(styles, Prefs.style(this));
-        pick(bars, Prefs.bar(this));
 
         scroll = new ScrollView(this);
         scroll.setVerticalScrollBarEnabled(false);
@@ -349,11 +357,6 @@ public class MainActivity extends Activity {
         });
     }
 
-    private View barPicker() {
-        bars = new TextView[WaveView.KIND_NAMES.length];
-        return connected(bars, WaveView.KIND_NAMES, bar -> Prefs.setBar(this, bar));
-    }
-
     private View connected(TextView[] all, String[] names, IntConsumer set) {
         LinearLayout r = row();
         for (int n = 0; n < all.length; n++) {
@@ -386,49 +389,170 @@ public class MainActivity extends Activity {
         }
     }
 
-    /** No clock, then each clock face, in two rows. */
-    private void fillFaces() {
-        facePicker.removeAllViews();
-        faces = new LinearLayout[1 + ClockView.NAMES.length];
+    private interface Sample { View of(int n); }
+
+    /** Tiles with a picture and a name, in rows. */
+    private LinearLayout[] pictures(LinearLayout into, String[] names, String what, int perRow, int tall, Sample samples, IntConsumer set) {
+        LinearLayout[] all = new LinearLayout[names.length];
         LinearLayout r = null;
-        for (int n = 0; n < faces.length; n++) {
-            int tile = n, face = n - 1;
-            boolean none = n == 0, starts = n % 4 == 0;
+        for (int n = 0; n < all.length; n++) {
+            int mine = n;
+            boolean starts = n % perRow == 0;
             if (starts) {
                 r = row();
-                add(facePicker, r, n == 0 ? 0 : 6);
+                add(into, r, n == 0 ? 0 : 6);
             }
-            View sample;
-            if (none) {
-                TextView off = text("Off", 17, Fonts.MEDIUM, ui.on);
-                off.setGravity(Gravity.CENTER);
-                sample = off;
-            } else {
-                sample = ClockView.sample(this, face);
-                sample.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
-            }
-            TextView label = text(none ? "No clock" : ClockView.NAMES[face], 12, Fonts.MEDIUM, ui.on);
+            View sample = samples.of(n);
+            sample.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+            TextView label = text(names[n], 12, Fonts.MEDIUM, ui.on);
             label.setSingleLine(true);
             label.setGravity(Gravity.CENTER);
 
-            faces[n] = new LinearLayout(this);
-            faces[n].setOrientation(LinearLayout.VERTICAL);
-            faces[n].setPadding(0, dp(6), 0, dp(10));
-            faces[n].setContentDescription(none ? "No clock" : ClockView.NAMES[face] + " clock");
-            faces[n].addView(sample, new LinearLayout.LayoutParams(-1, 0, 1));
-            faces[n].addView(label, new LinearLayout.LayoutParams(-1, -2));
-            faces[n].setOnClickListener(v -> {
-                Prefs.set(this, Prefs.CLOCK, !none);
-                if (!none) Prefs.setFace(this, face);
-                pickFace(tile);
-                showMessages();
-                hero.rebuildClock();
+            all[n] = new LinearLayout(this);
+            all[n].setOrientation(LinearLayout.VERTICAL);
+            all[n].setGravity(Gravity.CENTER_HORIZONTAL);
+            all[n].setClipChildren(false); // some covers reach past their place
+            all[n].setPadding(0, dp(6), 0, dp(10));
+            all[n].setContentDescription(names[n] + what);
+            LinearLayout.LayoutParams given = (LinearLayout.LayoutParams) sample.getLayoutParams();
+            all[n].addView(sample, given != null ? given : new LinearLayout.LayoutParams(-1, 0, 1));
+            all[n].addView(label, new LinearLayout.LayoutParams(-1, -2));
+            all[n].setOnClickListener(v -> {
+                set.accept(mine);
+                mark(all, mine);
             });
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(84), 1);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(tall), 1);
             if (!starts) lp.setMarginStart(dp(6));
-            r.addView(faces[n], lp);
+            r.addView(all[n], lp);
         }
-        pickFace(shownFace());
+        // The last row keeps the others' width.
+        int spare = (perRow - all.length % perRow) % perRow;
+        for (int n = 0; n < spare; n++) {
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, 1, 1);
+            lp.setMarginStart(dp(6));
+            r.addView(new View(this), lp);
+        }
+        return all;
+    }
+
+    private void mark(LinearLayout[] all, int picked) {
+        for (int n = 0; n < all.length; n++) {
+            boolean on = n == picked;
+            all[n].setBackground(ripple(shape(on ? ui.primary : ui.card, on ? 26 : 16, on ? 26 : 16)));
+            all[n].setSelected(on);
+            int color = on ? ui.onPrimary : ui.on;
+            View sample = all[n].getChildAt(0);
+            if (sample instanceof ClockView) ((ClockView) sample).setColor(color);
+            else if (sample instanceof TextView) ((TextView) sample).setTextColor(color);
+            else if (sample instanceof WaveView) {
+                ((WaveView) sample).setColors(color, Scheme.alpha(color, 0x40), color, 0xFF9B6BE0, 0xFFE2467D, 0xFFF0A153);
+            }
+            ((TextView) all[n].getChildAt(1)).setTextColor(color);
+        }
+    }
+
+    /** No clock, then each clock face, in two rows. */
+    private void fillFaces() {
+        facePicker.removeAllViews();
+        String[] names = new String[1 + ClockView.NAMES.length];
+        names[0] = "No clock";
+        System.arraycopy(ClockView.NAMES, 0, names, 1, ClockView.NAMES.length);
+        LinearLayout[] faces = pictures(facePicker, names, "", 4, 84, n -> {
+            if (n > 0) return ClockView.sample(this, n - 1);
+            TextView off = text("Off", 17, Fonts.MEDIUM, ui.on);
+            off.setGravity(Gravity.CENTER);
+            return off;
+        }, n -> {
+            Prefs.set(this, Prefs.CLOCK, n > 0);
+            if (n > 0) Prefs.setFace(this, n - 1);
+            showLight(clockLight, n > 0 ? ClockView.LIGHT[n - 1] : 1);
+            showMessages();
+            hero.rebuildClock();
+        });
+        int face = Prefs.is(this, Prefs.CLOCK) ? 1 + Prefs.face(this) : 0;
+        mark(faces, face);
+        clockLight = note();
+        facePicker.addView(clockLight);
+        showLight(clockLight, face > 0 ? ClockView.LIGHT[face - 1] : 1);
+    }
+
+    /** The covers show the song that is playing. */
+    private View coverPicker() {
+        LinearLayout col = column();
+        samples = new CoverView[CoverArt.NAMES.length];
+        LinearLayout[] covers = pictures(col, CoverArt.NAMES, " cover", 3, 108, n -> {
+            samples[n] = new CoverView(this, n, dp(64) * 32 / 236f);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(64), dp(64));
+            lp.setMargins(0, dp(5), 0, dp(7));
+            samples[n].setLayoutParams(lp);
+            return samples[n];
+        }, n -> {
+            Prefs.setCover(this, n);
+            showLight(coverLight, CoverArt.LIGHT[n]);
+            hero.rebuild();
+        });
+        coverLight = note();
+        col.addView(coverLight);
+        mark(covers, Prefs.cover(this));
+        showLight(coverLight, CoverArt.LIGHT[Prefs.cover(this)]);
+        showSamples(null);
+        return col;
+    }
+
+    /** Players hand over a new copy of the same cover every time, so it is compared first. */
+    private void showSamples(Bitmap cover) {
+        if (sampled != null && (cover == lastCover || cover != null && lastCover != null && cover.sameAs(lastCover))) return;
+        lastCover = cover;
+        sampled = cover != null ? cover : CoverArt.sample();
+        for (CoverView v : samples) v.show(sampled, false);
+    }
+
+    private View barPicker() {
+        LinearLayout col = column();
+        LinearLayout[] bars = pictures(col, WaveView.KIND_NAMES, " progress bar", 4, 78, n -> {
+            WaveView v = WaveView.sample(this, n);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, 0, 1);
+            lp.setMargins(dp(10), 0, dp(10), 0);
+            v.setLayoutParams(lp);
+            return v;
+        }, n -> {
+            Prefs.setBar(this, n);
+            hero.rebuild();
+        });
+        mark(bars, Prefs.bar(this));
+        return col;
+    }
+
+    private View buttonPicker() {
+        LinearLayout col = column();
+        TextView[] all = new TextView[MorphButton.NAMES.length];
+        TextView light = note();
+        col.addView(connected(all, MorphButton.NAMES, n -> {
+            Prefs.setButtons(this, n);
+            showLight(light, MorphButton.LIGHT[n]);
+        }));
+        col.addView(light);
+        pick(all, Prefs.buttons(this));
+        showLight(light, MorphButton.LIGHT[Prefs.buttons(this)]);
+        return col;
+    }
+
+    private LinearLayout column() {
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        return col;
+    }
+
+    private TextView note() {
+        TextView t = text("", 13, Fonts.REGULAR, ui.quiet);
+        t.setPadding(dp(6), dp(6), dp(6), 0);
+        return t;
+    }
+
+    /** A screen like this spends its power on light. Differences too small to notice are not worth a word. */
+    private static void showLight(TextView note, float light) {
+        note.setText(light > 1.2f ? "Might use more battery" : "Might use a little less battery");
+        note.setVisibility(light > 1.2f || light < 0.9f ? View.VISIBLE : View.GONE);
     }
 
     private Tile clockColour() {
@@ -468,21 +592,6 @@ public class MainActivity extends Activity {
             hero.rebuildClock();
         });
         return messages;
-    }
-
-    private int shownFace() { return Prefs.is(this, Prefs.CLOCK) ? 1 + Prefs.face(this) : 0; }
-
-    private void pickFace(int picked) {
-        for (int n = 0; n < faces.length; n++) {
-            boolean on = n == picked;
-            faces[n].setBackground(ripple(shape(on ? ui.primary : ui.card, on ? 26 : 16, on ? 26 : 16)));
-            faces[n].setSelected(on);
-            int color = on ? ui.onPrimary : ui.on;
-            View sample = faces[n].getChildAt(0);
-            if (sample instanceof ClockView) ((ClockView) sample).setColor(color);
-            else ((TextView) sample).setTextColor(color);
-            ((TextView) faces[n].getChildAt(1)).setTextColor(color);
-        }
     }
 
     private View brightness() {
@@ -679,6 +788,7 @@ public class MainActivity extends Activity {
     private void showNews() {
         Prefs.setNewsSeen(this, Updater.self(this).getLongVersionCode());
         LinearLayout col = popupColumn("New in " + Updater.self(this).versionName);
+        col.addView(item(R.drawable.ic_palette, "New looks", "Five covers, four progress bars, two kinds of buttons and the Slender clock"));
         if (Lift.isPossible(this)) {
             col.addView(item(R.drawable.ic_lift, "Lift to show", "Pick up your phone and your music is there. Turn it on in Settings"));
         }
@@ -767,9 +877,9 @@ public class MainActivity extends Activity {
 
     private void showLicences() {
         StringBuilder all = new StringBuilder();
-        String[] names = {"Google Sans Flex", "Instrument Serif (changed)", "Anton (changed)", "Monoton (changed)",
+        String[] names = {"Google Sans Flex", "Instrument Serif (changed)", "Anton (changed)", "Monoton (changed)", "Imbue (changed)",
                 "Material Color Utilities"};
-        String[] files = {"GoogleSansFlex-OFL.txt", "InstrumentSerif-OFL.txt", "Anton-OFL.txt", "Monoton-OFL.txt",
+        String[] files = {"GoogleSansFlex-OFL.txt", "InstrumentSerif-OFL.txt", "Anton-OFL.txt", "Monoton-OFL.txt", "Imbue-OFL.txt",
                 "material-color-utilities-Apache-2.0.txt"};
         for (int n = 0; n < files.length; n++) {
             String file = files[n];

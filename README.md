@@ -20,8 +20,10 @@ It works with music apps that show the usual Android media controls. There are n
 
 - **Colours from the cover.** The controls and the soft glow behind them follow each song.
 - **Three styles.** Filled, Outlined, or one big Cover.
-- **Three progress bars.** Wave, Simple, or a small Sun that travels along the horizon.
-- **Six clocks,** in 12-hour or 24-hour time, white or in the cover's colour.
+- **Six covers.** Rounded, Soft scallop, Colour shadow, Glass edge, CD, or CD case.
+- **Seven progress bars.** Wave, Simple, Material, Glass, Colours of the cover, a Waveform that is made up for each song, or a small Sun that travels along the horizon.
+- **Three kinds of buttons.** Pills, Just icons, or Scallop. The settings say when a style might use more battery, or less.
+- **Seven clocks,** in 12-hour or 24-hour time, white or in the cover's colour.
 - **Lyrics.** In Cover style, tap the cover to turn it over. Off until you turn it on.
 - **Lift to show.** Pick up your phone and your music is there. Off until you turn it on.
 - **Gestures.** Swipe the cover to skip, or hold it to open your music app. Pull down with two fingers to shut its eyes: the screen goes black until you touch it.
@@ -29,7 +31,7 @@ It works with music apps that show the usual Android media controls. There are n
 - **Quick button.** Turn Afterglow on and off next to Wi-Fi and the torch.
 - **Updates in the app.** Afterglow tells you when there is a new version and what is in it.
 
-<p align="center"><img src="docs/clocks.png" alt="The six clocks: Stacked, Elegant, Half words, Tower, Numerals and Neon"></p>
+<p align="center"><img src="docs/clocks.png" alt="Six of the clocks: Stacked, Elegant, Half words, Tower, Numerals and Neon"></p>
 
 ## Install
 
@@ -101,7 +103,7 @@ The first build makes a debug key for you. A copy you build yourself installs ne
 
 ## Credits
 
-- [Google Sans Flex](https://github.com/googlefonts/googlesans-flex), [Instrument Serif](https://github.com/Instrument/instrument-serif), [Anton](https://github.com/googlefonts/AntonFont) and Monoton, under the SIL Open Font License. The last three are changed: cut down to the characters the clocks use.
+- [Google Sans Flex](https://github.com/googlefonts/googlesans-flex), [Instrument Serif](https://github.com/Instrument/instrument-serif), [Anton](https://github.com/googlefonts/AntonFont), Monoton and [Imbue](https://github.com/Etcetera-Type-Co/Imbue), under the SIL Open Font License. The last four are changed: cut down to the characters the clocks use.
 - [Material Color Utilities](https://github.com/material-foundation/material-color-utilities) by Google, under the Apache License 2.0 (`src/hct`, `src/palettes`, `src/utils`).
 - Lyrics from [LRCLIB](https://lrclib.net).
 

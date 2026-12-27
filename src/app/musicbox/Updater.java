@@ -159,16 +159,16 @@ final class Updater {
     static void install(Context context) {
         if (state != IDLE || newer == null) return;
         Context c = context.getApplicationContext();
-        Release r = newer;
         percent = 0;
         change(LOADING, null);
         new Thread(() -> {
             File file = new File(c.getCacheDir(), "update.apk");
             try {
-                download(r, file);
+                // What was found may be a day old, and there may be something newer by now.
+                download(read(get()), file);
                 MAIN.post(() -> change(INSTALLING, null));
                 hand(c, file);
-            } catch (IOException | NoSuchAlgorithmException | RuntimeException e) {
+            } catch (IOException | JSONException | NoSuchAlgorithmException | RuntimeException e) {
                 Log.w(TAG, "could not update: " + e);
                 MAIN.post(() -> change(IDLE, "That didn't work. Tap to try again"));
             } finally {
