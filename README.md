@@ -7,7 +7,7 @@
 <p align="center">
 <a href="https://github.com/vedantnichit11-droid/afterglow/releases/latest"><img src="https://img.shields.io/github/v/release/vedantnichit11-droid/afterglow?label=download&color=f2486b" alt="Latest release"></a>
 <img src="https://img.shields.io/badge/Android-13%20or%20newer-ff7a59" alt="Android 13 or newer">
-<img src="https://img.shields.io/badge/size-under%20250%20KB-ffc46b" alt="Under 250 KB">
+<img src="https://img.shields.io/badge/size-under%20300%20KB-ffc46b" alt="Under 300 KB">
 </p>
 
 <p align="center"><img src="docs/afterglow.png" alt="Four screenshots of Afterglow: a teal filled box with the Stacked clock, two big album covers in red and purple with the Half words and Elegant clocks, and a blue outlined box with the Neon clock"></p>
@@ -64,7 +64,31 @@ On 3.10 or older, download the APK above once more and install it over the old o
 
 ## Use
 
-Play a song and press the power button. Tap any black part to get to your lock screen.
+Play a song and press the power button. Your music shows on a black screen.
+
+| Do this | What happens |
+|---|---|
+| Tap any black part | You get to your lock screen |
+| Swipe the cover left or right | Another song |
+| Hold the cover | Your music app opens |
+| Slide up or down on the left | Brightness |
+| Slide up or down on the right | Volume |
+| Pull down with two fingers | The screen goes black. Touch it to bring your music back |
+| Tap the cover | Lyrics, in Cover style with Lyrics turned on |
+
+### Make it yours
+
+Open Afterglow. It has four tabs, and most changes show in the preview at the top.
+
+- **Look:** the style, one of six covers, the glow (**Halo**) and **Lyrics**. **Animation** turns moving covers on or off:
+  - **Soft scallop** and **CD** turn slowly while music plays.
+  - **Glass edge** shines once for each new song.
+  - **CD case** stays where it is when you swipe. Only the disc slides out, and the next one slides in.
+- **Clock:** seven clocks or none, and the message icons.
+- **Controls:** the progress bar and its size (Slim, Normal or Bold), the song times (Time left, Full length or Hidden), and the buttons.
+- **Settings:** brightness, battery, the app's theme, Lift to show, and updates.
+
+The gestures are also in the app, under **Settings → How it works**.
 
 ## Battery
 
