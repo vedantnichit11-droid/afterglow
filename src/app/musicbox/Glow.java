@@ -56,7 +56,7 @@ final class Glow {
     /** @param spare used when there is no cover */
     void show(Bitmap cover, int spare, boolean smooth) {
         before = smooth ? now : null;
-        now = new Light(cover == null ? spare : average(cover));
+        now = new Light(cover == null ? spare : Ahead.take(() -> average(cover), "glow", cover));
         mix = before == null ? 1 : 0;
     }
 
@@ -87,7 +87,7 @@ final class Glow {
     }
 
     /** The cover's average colour, a bit richer, as averaging greys colours out. */
-    private static int average(Bitmap cover) {
+    static int average(Bitmap cover) {
         Bitmap b = cover.getConfig() == Bitmap.Config.HARDWARE ? cover.copy(Bitmap.Config.ARGB_8888, false) : cover;
         // Halving it each time counts every part of it.
         for (int size = 256; size >= 1; size /= 2) b = Bitmap.createScaledBitmap(b, size, size, true);

@@ -56,7 +56,7 @@ final class HeroView extends ViewGroup implements BoxView.Controls {
         box.setPlaying(true);
         box.setStill();
         box.setSlow(Prefs.is(c, Prefs.SAVER));
-        addPicture(box);
+        addPicture(box, -1);
         rebuildClock();
     }
 
@@ -67,13 +67,13 @@ final class HeroView extends ViewGroup implements BoxView.Controls {
         if (clock != null) removeView(clock);
         clock = new ClockView(c, Prefs.face(c), Prefs.style(c) == BoxView.COVER);
         clock.setVisibility(Prefs.is(c, Prefs.CLOCK) ? VISIBLE : INVISIBLE);
-        addPicture(clock);
+        addPicture(clock, indexOfChild(box)); // a hat may cover a bit of it
         if (icons != null) removeView(icons);
         icons = null;
         if (MessageIcons.wanted(c)) {
             icons = new MessageIcons(c, m -> {});
             icons.show(MessageIcons.samples(c));
-            addPicture(icons);
+            addPicture(icons, -1);
         }
         colorClock();
     }
@@ -85,9 +85,10 @@ final class HeroView extends ViewGroup implements BoxView.Controls {
         colorClock();
     }
 
-    private void addPicture(View v) {
+    /** @param at -1 for on top of everything */
+    private void addPicture(View v, int at) {
         v.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
-        addView(v);
+        addView(v, at);
     }
 
     void show(Song s) {

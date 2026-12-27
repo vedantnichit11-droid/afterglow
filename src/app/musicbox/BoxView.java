@@ -16,6 +16,8 @@ import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
 
 /** The music box itself, used on the dark screen and, smaller, on the settings screen. */
@@ -37,6 +39,8 @@ final class BoxView extends LinearLayout {
         /** Called whenever the colours change, many times during a fade. */
         void colored(Scheme s);
         /** The cover was turned over, or back. */
+        /** The cover starts to turn over to the lyrics. */
+        default void turning() {}
         default void flipped(boolean toLyrics) {}
         /** The cover was held. Returns whether there is a music app to open. */
         default boolean openPlayer() { return false; }
@@ -54,6 +58,9 @@ final class BoxView extends LinearLayout {
     /** Holds the cover and, on its back, the lyrics. */
     private final ArtView art;
     private final LyricsView lyrics;
+    /** Only for Christmas songs, as is the snow, which isn't in the box but on all of the screen. */
+    private final HatView hat;
+    private SnowView snow;
     private final TextView title, artist, played, left;
     private final LinearLayout names;
     private ValueAnimator oldNames;
@@ -71,7 +78,7 @@ final class BoxView extends LinearLayout {
     /** Of the cover, see setShaded. */
     private static final float MOST_LIGHT = 0.3f;
     private float shade = 1;
-    private boolean halo, playing, stateShown, shaded, calm, flipped, turnable;
+    private boolean slow, snowing, halo, playing, stateShown, shaded, calm, flipped, turnable;
     /** Buttons hidden; a finger is down; this touch brought the buttons back; it must do nothing else. */
     private boolean quiet, touched, woke, swallow;
 
@@ -105,9 +112,9 @@ final class BoxView extends LinearLayout {
 
         cover = new CoverView(c, Prefs.cover(c), dp(big ? 32 : 18));
         if (Prefs.is(c, Prefs.ANIMATION)) cover.animateIt();
-        lyrics = new LyricsView(c, dp(32));
+        lyrics = new LyricsView(c, Prefs.cover(c), dp(32));
         lyrics.setVisibility(INVISIBLE);
-        art = new ArtView(c, big, cover.hasDisc() ? dp(big ? 236 : 68) * CoverView.discWay(big) : 0, new ArtView.Gestures() {
+        art = new ArtView(c, big, discWay(), new ArtView.Gestures() {
             @Override public void tapped() { if (turnable && !woke) flip(); }
             @Override public boolean held() { return controls.openPlayer(); }
             @Override public void swiped(boolean toNext) {
@@ -115,6 +122,7 @@ final class BoxView extends LinearLayout {
                 else controls.previous();
             }
             @Override public void scrolled(float dy) { if (flipped) lyrics.dragBy(dy); }
+            @Override public void flung(float speed) { if (flipped) lyrics.fling(speed); }
             @Override public void left() {
                 Song song = waiting;
                 waiting = null;
@@ -127,6 +135,8 @@ final class BoxView extends LinearLayout {
         cover.setOnLongClickListener(v -> controls.openPlayer());
         art.addView(cover, new FrameLayout.LayoutParams(-1, -1));
         if (big) art.addView(lyrics, new FrameLayout.LayoutParams(-1, -1));
+        hat = new HatView(c, Prefs.cover(c), !big, dp(big ? 32 : 18), cover);
+        art.addView(hat, new FrameLayout.LayoutParams(-1, -1));
         top = new LinearLayout(c);
         // A swiped cover leaves its place, and while turning its near edge is a little taller than it.
         top.setClipChildren(false);
@@ -207,6 +217,7 @@ final class BoxView extends LinearLayout {
     void allowLyrics() {
         if (style != COVER) return;
         turnable = true;
+        cover.allowBack();
         cover.setOnClickListener(v -> flip());
         lyrics.setOnClickListener(v -> flip());
         cover.setContentDescription("Album cover, tap for lyrics");
@@ -217,15 +228,44 @@ final class BoxView extends LinearLayout {
 
     void showLyrics(Lyrics l) { lyrics.show(l); }
 
+    void improveLyrics(Lyrics l) { lyrics.improve(l); }
+
+    /** It stays lying on what has a straight upper edge, until someone touches that. */
+    void setSnow(SnowView v) {
+        snow = v;
+        int shape = Prefs.cover(getContext());
+        boolean disc = shape == CoverArt.CD || shape == CoverArt.SCALLOP;
+        if (style == COVER) {
+            float radius = shape == CoverArt.CASE ? 4 * d : shape == CoverArt.SHADOW ? 20 * d : dp(32);
+            hat.setSnow(v, v.addLedge(art, radius, () -> (!disc || flipped) && art.getTranslationX() == 0 && art.getRotationY() == 0, SnowView.ITSELF));
+        } else {
+            v.addLedge(this, dp(32), () -> true, SnowView.BEHIND); // or it would lie on the hat
+        }
+        if (buttons == MorphButton.ICONS || buttons == MorphButton.SCALLOP) return;
+        for (MorphButton b : new MorphButton[]{prev, play, next}) v.addLedge(b, dp(b == play ? 20 : 28), () -> !b.isPressed() && b.getAlpha() == 1, SnowView.FRONT); // it falls off when the button fades away
+    }
+
     void stopLyrics() { lyrics.stop(); }
 
     private void flip() {
+        if (!flipped) controls.turning();
         art.flip(flipped, () -> {
             flipped = !flipped;
-            cover.setVisibility(flipped ? INVISIBLE : VISIBLE);
+            cover.setBack(flipped);
+            line.setAlong(snowing || cover.isTurning());
+            hat.setBack(flipped);
+            art.setDisc(discWay()); // a CD now comes out from behind the lyrics
+            cover.setVisibility(flipped && !cover.hasBack() ? INVISIBLE : VISIBLE);
+            cover.setImportantForAccessibility(flipped ? IMPORTANT_FOR_ACCESSIBILITY_NO : IMPORTANT_FOR_ACCESSIBILITY_AUTO);
             lyrics.setVisibility(flipped ? VISIBLE : INVISIBLE);
             controls.flipped(flipped);
         });
+    }
+
+    /** How far a disc goes in pixels, or 0 if a swipe moves the whole cover. */
+    private float discWay() {
+        boolean big = style == COVER;
+        return cover.hasDisc() ? dp(big ? 236 : 68) * CoverView.discWay(big) : 0;
     }
 
     // ---- the quiet view ----
@@ -280,6 +320,28 @@ final class BoxView extends LinearLayout {
 
     boolean isShowing(String t) { return t != null && t.contentEquals(title.getText()); }
 
+    /**
+     * Gets ready for a song beside everything else.
+     * @param then to show it, also when there is nothing to do
+     */
+    void prepare(Song song, Runnable then) {
+        Bitmap next = song.cover, last = cover.cover();
+        if (!isPainted() || next == null || last == next) {
+            then.run();
+            return;
+        }
+        List<Runnable> first = new ArrayList<>(), later = new ArrayList<>(), all = new ArrayList<>();
+        first.add(() -> Ahead.make(() -> Scheme.of(next, false, style == FILLED), "scheme", next, style));
+        first.add(() -> Ahead.make(() -> Glow.average(next), "glow", next));
+        cover.plan(next, Wear.of(song), first, later);
+        boolean[] known = {false}; // players often send the same picture again
+        all.add(() -> known[0] = same(next, last));
+        for (Runnable r : first) all.add(() -> { if (!known[0]) r.run(); });
+        all.add(then);
+        for (Runnable r : later) all.add(() -> { if (!known[0]) r.run(); });
+        Ahead.run(all);
+    }
+
     void show(Song song, boolean sample) {
         if (art.isLeaving()) { // comes with left()
             waiting = song;
@@ -291,14 +353,22 @@ final class BoxView extends LinearLayout {
         set(title, name);
         line.setSong(name.hashCode());
         set(artist, song.artist != null ? song.artist : sample ? "Artist" : "");
-        artist.setVisibility(artist.length() == 0 ? GONE : VISIBLE);
+        artist.setVisibility(artist.length() > 0 ? VISIBLE : style == COVER ? INVISIBLE : GONE); // the big cover stays where it is
         fitNames();
+        boolean christmas = Christmas.is(song);
+        hat.wear(christmas, art.isOutOfSight() || !Prefs.is(getContext(), Prefs.ANIMATION));
+        if (another && !art.isOutOfSight()) hat.hop();
+        if (snow != null) snow.setOn(christmas, another);
+        snowing = christmas && snow != null;
+        setSlow(slow);
         if (scheme != null && same(song.cover, cover.cover())) {
             if (another && !art.arrive()) cover.again(); // the next song of the same album
             return;
         }
-        cover.show(song.cover, scheme != null, another);
-        Scheme to = Scheme.of(song.cover, sample, style == FILLED);
+        cover.show(song.cover, scheme != null, another, Wear.of(song));
+        line.setAlong(snowing || cover.isTurning());
+        Scheme to = song.cover == null ? Scheme.of(null, sample, style == FILLED)
+                : Ahead.take(() -> Scheme.of(song.cover, sample, style == FILLED), "scheme", song.cover, style);
         glow.show(song.cover, to.outline, scheme != null);
         if (shaded) setShaded(true); // the cover came late
         fadeTo(to);
@@ -380,8 +450,10 @@ final class BoxView extends LinearLayout {
 
     /** Slows the wave and the cover down to save battery, while they still look alive. */
     void setSlow(boolean on) {
+        slow = on;
         line.setSlow(on);
-        cover.setSlow(on);
+        cover.setSlow(on && !snowing); // with snow there is a new picture each time anyway
+        line.setAlong(snowing || cover.isTurning());
     }
 
     /** Shows the cover's animation right away. */
@@ -390,6 +462,7 @@ final class BoxView extends LinearLayout {
     private void move() {
         line.setWaving(playing && !calm);
         cover.setPlaying(playing && !calm);
+        if (snow != null) snow.setFalling(playing && !calm);
     }
 
     /**
@@ -480,6 +553,7 @@ final class BoxView extends LinearLayout {
         line.setColors(plainBar ? s.on : s.active, s.track, s.on, s.first, s.second, s.third);
         cover.setColors(style == FILLED ? s.tonal : s.track, s.active);
         lyrics.setColors(s.tonal, s.active, s.quiet);
+        cover.setCard(s.tonal);
         boolean icons = buttons == MorphButton.ICONS;
         prev.setColors(icons ? 0 : s.tonal, icons ? s.on : s.active);
         next.setColors(icons ? 0 : s.tonal, icons ? s.on : s.active);

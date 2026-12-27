@@ -142,6 +142,7 @@ public class BoxActivity extends Activity implements BoxView.Controls {
     /** Null while turned off. */
     private MessageIcons icons;
     private int driftX, driftY, iconsTop;
+    private SnowView snow;
     private TextView charging;
     private View curtain;
     private EyelidsView eyelids;
@@ -188,19 +189,26 @@ public class BoxActivity extends Activity implements BoxView.Controls {
         }
     };
 
-    /** Moves everything a few pixels each minute so nothing burns in. */
+    /** Nothing may burn in, so everything wanders about. One pixel at a time, or it would look like a jolt. */
     private final Runnable drift = new Runnable() {
         @Override public void run() {
-            driftX = dp(random.nextInt(13) - 6);
-            driftY = dp(random.nextInt(25) - 12);
+            if (driftX == toX && driftY == toY) {
+                toX = dp(random.nextInt(13) - 6);
+                toY = dp(random.nextInt(25) - 12);
+            }
+            driftX += Integer.signum(toX - driftX);
+            driftY += Integer.signum(toY - driftY);
             for (View v : new View[]{column, clock}) {
                 v.setTranslationX(driftX);
                 v.setTranslationY(driftY);
             }
             placeIcons();
-            handler.postDelayed(this, 60_000);
+            snow.follow();
+            handler.postDelayed(this, DRIFT_MS);
         }
     };
+    private static final long DRIFT_MS = 5_000;
+    private int toX, toY;
 
     /** Leaves only the song. A screen reader needs the buttons to stay. */
     private final Runnable hush = new Runnable() {
@@ -360,7 +368,7 @@ public class BoxActivity extends Activity implements BoxView.Controls {
         pickSession();
         if (icons != null) showMessages.run();
         handler.post(tick);
-        handler.postDelayed(drift, 60_000);
+        handler.postDelayed(drift, DRIFT_MS);
         stir();
     }
 
@@ -378,6 +386,7 @@ public class BoxActivity extends Activity implements BoxView.Controls {
         super.onStop();
         visible = false;
         handler.removeCallbacksAndMessages(null);
+        coming = null;
         setFrames(CALM_FRAMES);
         box.stopLyrics();
         unregisterReceiver(battery);
@@ -412,6 +421,7 @@ public class BoxActivity extends Activity implements BoxView.Controls {
     /** The first touch after going dark only brings the box back, so it can't skip a song by accident. */
     @Override public boolean dispatchTouchEvent(MotionEvent e) {
         quicken();
+        snow.follow(); // it falls off what is touched
         if (e.getActionMasked() == MotionEvent.ACTION_DOWN) {
             pulling = false;
             swallow = resting;
@@ -725,22 +735,26 @@ public class BoxActivity extends Activity implements BoxView.Controls {
         if (icons != null) icons.setColor(s.bright);
     }
 
+    @Override public void turning() { findLyrics(Song.of(controller)); }
+
     @Override public void flipped(boolean toLyrics) {
         if (toLyrics) findLyrics(Song.of(controller));
         else box.stopLyrics();
         showState(); // reading keeps the screen on
     }
 
-    /** Asks only while the lyrics side is up, so songs nobody turns over are never sent anywhere. */
+    /** Asks only once the cover turns over to the lyrics, so songs nobody turns over are never sent anywhere. */
     private void findLyrics(Song song) {
         String key = song.key();
         if (!key.equals(lyricsOf)) {
             lyricsOf = key;
-            box.showLyrics(Lyrics.message("Finding lyrics\u2026"));
+            box.showLyrics(Lyrics.message(Lyrics.FINDING));
             Lyrics.find(this, song, found -> {
                 if (!key.equals(lyricsOf) || isFinishing()) return;
                 box.showLyrics(found);
                 if (found.failed) lyricsOf = null; // try again on the next turn
+            }, better -> {
+                if (key.equals(lyricsOf) && !isFinishing()) box.improveLyrics(better);
             });
         }
         showProgress();
@@ -777,8 +791,16 @@ public class BoxActivity extends Activity implements BoxView.Controls {
         if (m != null) m.registerCallback(mediaCallback, handler);
     }
 
+    /** The song that is being got ready, and whether there was news about it meanwhile. */
+    private Song coming;
+    private boolean news;
+
     private void showSong(boolean ready) {
         Song song = Song.of(controller);
+        if (coming != null && song.title != null && song.title.equals(coming.title) && song.coverIsSure == coming.coverIsSure) {
+            news = true;
+            return;
+        }
         // After a skip, players send the new title first and its cover a moment later. Keep the last
         // song up until both are here, so the box changes once instead of flickering.
         if (!ready && controller != null && box.isPainted() && box.hasCover() && !song.coverIsSure) {
@@ -801,9 +823,21 @@ public class BoxActivity extends Activity implements BoxView.Controls {
             }
         }
         if (box.isPainted() && !box.isShowing(song.title)) quicken();
-        box.show(song, controller == null);
-        if (box.isFlipped()) findLyrics(song);
-        showProgress();
+        boolean sample = controller == null;
+        coming = song;
+        news = false;
+        Runnable show = () -> {
+            if (coming != song) return; // another one was faster
+            coming = null;
+            box.show(song, sample);
+            if (box.isFlipped()) findLyrics(song);
+            showProgress();
+            if (news) showSong(true);
+        };
+        box.prepare(song, () -> {
+            if (handler.getLooper().isCurrentThread()) show.run();
+            else handler.post(show);
+        });
     }
 
     private void showState() {
@@ -877,6 +911,9 @@ public class BoxActivity extends Activity implements BoxView.Controls {
 
         box = new BoxView(this, Prefs.style(this), Prefs.is(this, Prefs.HALO), this);
         if (Prefs.is(this, Prefs.LYRICS)) box.allowLyrics();
+        snow = new SnowView(this, Prefs.is(this, Prefs.ANIMATION));
+        box.setSnow(snow);
+        root.addView(snow, new FrameLayout.LayoutParams(-1, -1)); // behind everything
 
         charging = new TextView(this);
         charging.setTextSize(14);
@@ -903,7 +940,7 @@ public class BoxActivity extends Activity implements BoxView.Controls {
         clock.setVisibility(Prefs.is(this, Prefs.CLOCK) ? View.VISIBLE : View.GONE);
         FrameLayout.LayoutParams clockLp = new FrameLayout.LayoutParams(-1, -2, Gravity.TOP);
         clockLp.topMargin = clockTop(getResources());
-        root.addView(clock, clockLp);
+        root.addView(clock, root.indexOfChild(column), clockLp); // a hat may cover a bit of it
         if (MessageIcons.wanted(this)) {
             // On its own, so an icon coming or going moves nothing else.
             icons = new MessageIcons(this, this::openMessage);
@@ -923,6 +960,7 @@ public class BoxActivity extends Activity implements BoxView.Controls {
         });
 
         sideLine = new SideLine(this, (getResources().getDisplayMetrics().widthPixels - boxWidth(getResources())) / 4f);
+        root.addView(snow.glass, new FrameLayout.LayoutParams(-1, -1));
         root.addView(sideLine, new FrameLayout.LayoutParams(-1, -1));
         curtain = new View(this);
         curtain.setBackgroundColor(Color.BLACK);

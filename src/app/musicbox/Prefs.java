@@ -2,6 +2,8 @@ package app.musicbox;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.content.pm.PackageInfo;
+import android.content.pm.PackageManager;
 import android.text.format.DateFormat;
 
 final class Prefs {
@@ -12,7 +14,36 @@ final class Prefs {
 
     private Prefs() {}
 
-    private static SharedPreferences p(Context c) { return c.getSharedPreferences("box", Context.MODE_PRIVATE); }
+    private static boolean begun;
+
+    private static SharedPreferences p(Context c) {
+        SharedPreferences all = c.getSharedPreferences("box", Context.MODE_PRIVATE);
+        if (!begun) {
+            begun = true;
+            if (all.getAll().isEmpty() && isNew(c)) begin(all.edit());
+        }
+        return all;
+    }
+
+    /** Never updated, so nobody is used to how it looked before. */
+    private static boolean isNew(Context c) {
+        try {
+            PackageInfo i = c.getPackageManager().getPackageInfo(c.getPackageName(), 0);
+            return i.firstInstallTime == i.lastUpdateTime;
+        } catch (PackageManager.NameNotFoundException e) {
+            return false;
+        }
+    }
+
+    /** What someone new gets to see first. The rest starts as it is given where it is read. */
+    static void begin(SharedPreferences.Editor e) {
+        e.putInt("style", BoxView.COVER).putInt("cover", CoverArt.SHADOW).putBoolean(ANIMATION, true)
+                .putBoolean(HALO, true).putBoolean(LYRICS, true)
+                .putBoolean(CLOCK, true).putInt("clock_face", ClockView.NEON)
+                .putInt("bar", WaveView.WAVY).putInt("bar_size", WaveView.NORMAL).putInt("times", NO_TIMES)
+                .putInt("buttons", MorphButton.PILLS).putInt("theme", Ui.WALLPAPER)
+                .putBoolean(LIFT, true).putInt("level", STANDARD).apply();
+    }
 
     /** Extras are off until chosen; the app itself, the halo, the energy saver and the animation start on. */
     static boolean is(Context c, String key) {

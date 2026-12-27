@@ -22,11 +22,13 @@ final class ArtView extends FrameLayout {
         void swiped(boolean toNext);
         /** Up or down, in pixels since the last call. */
         void scrolled(float dy);
+        /** The finger left while going up or down, at this many pixels a second. */
+        void flung(float speed);
         /** The last song's cover is out of sight. */
         void left();
         /** The next song's cover is about to come in, and can't be seen yet. */
         void entering();
-        /** With a disc in a case, only that moves: from inside, 0, to all the way out, -1 or 1. */
+        /** With a disc in a case, or behind lyrics, only that moves: from inside, 0, to all the way out, -1 or 1. */
         void pulled(float share);
     }
 
@@ -45,8 +47,10 @@ final class ArtView extends FrameLayout {
     private final GestureDetector touch;
     private final float d = getResources().getDisplayMetrics().density;
     /** How far the cover goes before it has faded away, how closely it follows the finger, and how far skips. */
-    private final float out, follow, enough;
-    private final boolean discOnly;
+    private final float enough;
+    private final boolean big;
+    private float out, follow;
+    private boolean discOnly;
 
     private float shift, grabbed, downX, startX, x, flick;
     private int way;
@@ -64,9 +68,8 @@ final class ArtView extends FrameLayout {
         super(c);
         this.gestures = gestures;
         setClipChildren(false); // some covers cast a light
-        discOnly = disc > 0;
-        out = discOnly ? disc : (big ? 170 : 24) * d;
-        follow = big ? 1 : discOnly ? 0.6f : 0.33f;
+        this.big = big;
+        setDisc(disc);
         enough = (big ? 64 : 36) * d;
         touch = new GestureDetector(c, new GestureDetector.SimpleOnGestureListener() {
             @Override public boolean onDown(MotionEvent e) { return true; }
@@ -88,6 +91,7 @@ final class ArtView extends FrameLayout {
             }
             @Override public boolean onFling(MotionEvent from, MotionEvent to, float vx, float vy) {
                 flick = vx;
+                if (way == UPRIGHT) gestures.flung(vy);
                 return true;
             }
         });
@@ -95,10 +99,18 @@ final class ArtView extends FrameLayout {
         touch.setOnDoubleTapListener(null);
     }
 
+    /** Only while nothing moves. @param disc how far a disc goes in pixels, or 0 if the cover moves itself */
+    void setDisc(float disc) {
+        discOnly = disc > 0;
+        out = discOnly ? disc : (big ? 170 : 24) * d;
+        follow = big ? 1 : discOnly ? 0.6f : 0.33f;
+    }
+
     /** Only the lyrics are more than one picture. See CoverView. */
     @Override public boolean hasOverlappingRendering() {
+        if (getChildAt(getChildCount() - 1).getVisibility() == VISIBLE) return false; // a hat reaches past the cover
         if (((CoverView) getChildAt(0)).hasOverlappingRendering()) return true;
-        return getChildCount() > 1 && getChildAt(1).getVisibility() == VISIBLE;
+        return getChildAt(1).getVisibility() == VISIBLE;
     }
 
     // ---- touch ----
@@ -160,6 +172,9 @@ final class ArtView extends FrameLayout {
     /** Still on its way out. Showing a new song takes a moment, which would be seen as a stutter. */
     boolean isLeaving() { return away && !gone; }
 
+    /** Gone after a swipe, so what changes now isn't seen. */
+    boolean isOutOfSight() { return away && gone && !discOnly; }
+
     /** The next song is here. Does nothing unless a swipe asked for it, and says so. */
     boolean arrive() {
         if (!away) return false;
@@ -199,6 +214,7 @@ final class ArtView extends FrameLayout {
     }
 
     private void setShift(float to) {
+        if (!discOnly) ((HatView) getChildAt(getChildCount() - 1)).follow(to);
         shift = Math.max(-out, Math.min(out, to));
         float share = shift / out;
         if (discOnly) {

@@ -109,7 +109,7 @@ final class Glass {
         canvas.drawRect(0, 0, size, size, paint);
     }
 
-    private static Shader shader(Bitmap b) {
+    static Shader shader(Bitmap b) {
         BitmapShader s = new BitmapShader(b, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP);
         s.setFilterMode(BitmapShader.FILTER_MODE_LINEAR);
         return s;

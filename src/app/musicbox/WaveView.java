@@ -91,7 +91,7 @@ final class WaveView extends View {
     private ValueAnimator slider;
     /** Until the first sweep from the start of the line, which waits for the screen to be lit. */
     private boolean fresh = true;
-    private boolean seekable, dragging, waving, shown, slow;
+    private boolean seekable, dragging, waving, shown, slow, along;
     /** From full speed, 1, to the slow wave, 0. */
     private float pace = 1;
     private long holdUntil;
@@ -105,6 +105,7 @@ final class WaveView extends View {
         @Override public void run() {
             invalidate();
             if (kind != WAVY) postDelayed(this, slow ? SLOW_SONG_FRAME_MS : SONG_FRAME_MS);
+            else if (along && !(slow && pace == 0)) postOnAnimation(this);
             else postDelayed(this, slow && pace == 0 ? SLOW_FRAME_MS : FRAME_MS);
         }
     };
@@ -155,6 +156,7 @@ final class WaveView extends View {
         rate = 0;
         wave = 1;
         soft = 2; // shown at less than half size
+        run();
         invalidate();
     }
 
@@ -176,6 +178,13 @@ final class WaveView extends View {
         run();
     }
 
+    /** Something beside it needs every picture of the screen, so the wave can have them too for next to nothing. */
+    void setAlong(boolean on) {
+        if (along == on) return;
+        along = on;
+        run();
+    }
+
     /** Drifts instead of gliding, to save battery. */
     void setSlow(boolean on) {
         if (slow == on) return;
@@ -193,9 +202,12 @@ final class WaveView extends View {
         return phase * WAVE_DP * d;
     }
 
+    /** All but the wave stand still when the song does. */
+    private boolean isMoving() { return waving && shown && (kind == WAVY || rate != 0); }
+
     private void run() {
         removeCallbacks(frame);
-        if (waving && shown) postDelayed(frame, FRAME_MS);
+        if (isMoving()) postDelayed(frame, FRAME_MS);
     }
 
     @Override public void onVisibilityAggregated(boolean visible) {
@@ -215,7 +227,9 @@ final class WaveView extends View {
         if (!fresh && perMs == 0 && rate == 0 && p == base) return; // paused: nothing to draw
         float shown = now();
         base = p;
+        boolean other = rate == 0 != (perMs == 0);
         rate = perMs;
+        if (other) run();
         baseAt = SystemClock.elapsedRealtime();
         if (fresh) {
             removeCallbacks(firstSweep);
@@ -224,7 +238,7 @@ final class WaveView extends View {
             slideFrom(shown, 600, 0);
         }
         // A moving wave draws the new place with its next frame.
-        if (!waving || !this.shown) invalidate();
+        if (!isMoving()) invalidate();
     }
 
     /** The box is drawn while the screen is still dark, so a sweep started right away would never be seen. */

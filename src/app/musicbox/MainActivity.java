@@ -14,6 +14,8 @@ import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.Icon;
 import android.graphics.drawable.LayerDrawable;
 import android.graphics.drawable.RippleDrawable;
+import android.media.MediaMetadata;
+import android.media.session.MediaController;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
@@ -45,12 +47,33 @@ public class MainActivity extends Activity {
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Runnable follow = new Runnable() {
         @Override public void run() {
-            Song song = Song.of(MediaWatcher.current(MainActivity.this));
-            hero.show(song);
-            showSamples(song.cover);
+            MediaController player = MediaWatcher.current(MainActivity.this);
+            // The song comes with its whole cover, so it is only asked for when there may be something new.
+            boolean same = watched != null && player != null && player.getSessionToken().equals(watched.getSessionToken());
+            if (!same) watch(player);
+            if (!same || !sure) showSong();
             handler.postDelayed(this, 1_000);
         }
     };
+    private MediaController watched;
+    /** Whether the song that is shown came with its own cover. */
+    private boolean sure;
+    private final MediaController.Callback songs = new MediaController.Callback() {
+        @Override public void onMetadataChanged(MediaMetadata m) { showSong(); }
+    };
+
+    private void watch(MediaController player) {
+        if (watched != null) watched.unregisterCallback(songs);
+        watched = player;
+        if (player != null) player.registerCallback(songs, handler);
+    }
+
+    private void showSong() {
+        Song song = Song.of(watched);
+        sure = song.coverIsSure;
+        hero.show(song);
+        showSamples(song.cover);
+    }
 
     private Ui ui;
     private HeroView hero;
@@ -181,7 +204,7 @@ public class MainActivity extends Activity {
         add(col, privacy, 14);
         LinearLayout links = row();
         links.setGravity(Gravity.CENTER);
-        links.addView(link("How it works", this::showGuide));
+        links.addView(link("User guide", this::showWholeGuide));
         links.addView(link("What's new", this::showNews));
         links.addView(link("Licences", this::showLicences));
         add(settings, links, 6);
@@ -223,6 +246,7 @@ public class MainActivity extends Activity {
 
     @Override protected void onPause() {
         handler.removeCallbacks(follow);
+        watch(null);
         Updater.listener = null;
         super.onPause();
     }
@@ -884,36 +908,90 @@ public class MainActivity extends Activity {
         }
     }
 
-    /** Only what can't be guessed from the settings themselves. */
+    /** For the first start: only what can't be guessed. */
     private void showGuide() {
         Prefs.set(this, Prefs.GUIDE_SEEN, true);
         LinearLayout col = popupColumn("How it works");
+        addGestures(col);
+        col.addView(item(R.drawable.ic_lyrics, "Tap the cover", "It turns over to the lyrics, which come from lrclib.net"));
+        addBattery(col);
+        addTip(col, "There is more in Settings, under User guide.");
+        showPopup(col, "Got it");
+    }
+
+    private void showWholeGuide() { showPopup(wholeGuide(), "Close"); }
+
+    /** Goes with every version: what is new has to be in here too. */
+    private View wholeGuide() {
+        LinearLayout col = popupColumn("User guide");
+        addPart(col, "On the black screen");
+        addGestures(col);
+        col.addView(item(R.drawable.ic_forward, "Drag the progress bar", "To another place in the song, if your music app allows it"));
+
+        addPart(col, "Look");
+        col.addView(item(R.drawable.ic_palette, "Style", "Filled, Outlined, or one big Cover"));
+        col.addView(item(R.drawable.ic_disc, "Covers that move", "Soft scallop and CD turn while music plays. Glass edge shines once for each new song. "
+                + "On CD case only the disc slides out, and the lid mirrors a window. Animation turns it all off"));
+        col.addView(item(R.drawable.ic_halo, "Every CD has a past", "Scratches, a fingerprint, a crooked booklet. Each album has its own, and keeps them"));
+        col.addView(item(R.drawable.ic_lyrics, "Lyrics", "In Cover style, tap the cover to turn it over. Many songs light up word by word. Drag to look ahead, and it finds its way back. Swipe there for the next song, and with a CD or its case the disc rolls away"));
+
+        addPart(col, "Clock");
+        col.addView(item(R.drawable.ic_clock, "Seven clocks, or none", "White or in the cover's colour, 12 or 24 hours"));
+        col.addView(item(R.drawable.ic_message, "Message icons", "Small icons for new messages, never what they say"));
+
+        addPart(col, "Controls");
+        col.addView(item(R.drawable.ic_timer, "Progress bar", "Nine bars in three sizes, with the time left, the full length, or no times"));
+        col.addView(item(R.drawable.ic_play, "Buttons", "Pills, Just icons, or Scallop"));
+
+        addPart(col, "Settings");
+        addBattery(col);
+        if (Lift.isPossible(this)) col.addView(item(R.drawable.ic_lift, "Lift to show", "Pick up your phone and your music is there"));
+        col.addView(item(R.drawable.ic_bright, "Theme", "Eight colour schemes for this app"));
+        col.addView(item(R.drawable.ic_update, "Updates", "Tap the version at the bottom to look for a new one"));
+        addTip(col, "Paused songs show too, until you clear their notification.");
+        addTip(col, "Play a Christmas song. Just try it.");
+        return col;
+    }
+
+    private void addPart(LinearLayout col, String name) {
+        TextView t = heading(name);
+        t.setTextColor(ui.primary);
+        t.setPadding(dp(16), dp(14), dp(16), 0);
+        col.addView(t);
+    }
+
+    private void addTip(LinearLayout col, String words) {
+        TextView tip = text(words, 13, Fonts.REGULAR, ui.quiet);
+        tip.setPadding(dp(16), dp(10), dp(16), 0);
+        col.addView(tip);
+    }
+
+    private void addGestures(LinearLayout col) {
         col.addView(item(R.drawable.ic_play, "Play a song, press power", "Your music shows on a black screen"));
         col.addView(item(R.drawable.ic_power, "Tap the black part", "To get to your lock screen"));
         col.addView(item(R.drawable.ic_note, "Swipe the cover to skip", "Hold it to open your music app"));
         col.addView(item(R.drawable.ic_volume, "Slide up or down", "Brightness on the left, volume on the right"));
         col.addView(item(R.drawable.ic_eyelid, "Pull down with two fingers", "To shut its eyes. A touch opens them"));
-        col.addView(item(R.drawable.ic_timer, "Save more battery", "Auto off turns it black after a while"));
+    }
+
+    private void addBattery(LinearLayout col) {
+        col.addView(item(R.drawable.ic_leaf, "Save more battery", "Auto off turns it black after a while"));
         String name = "Quick button", why = "On and off, next to Wi-Fi and torch";
         col.addView(Prefs.is(this, Prefs.TILE_ADDED) ? item(R.drawable.ic_tile, name, why)
                 : action(R.drawable.ic_tile, name, why, "Add", () -> {
                     popup.dismiss();
                     addQuickButton();
                 }));
-        TextView tip = text("Paused songs show too, until you clear their notification.", 13, Fonts.REGULAR, ui.quiet);
-        tip.setPadding(dp(16), dp(10), dp(16), 0);
-        col.addView(tip);
-        showPopup(col, "Got it");
     }
 
     /** What this version brought. Shown once after an update. */
     private void showNews() {
         Prefs.setNewsSeen(this, Updater.self(this).getLongVersionCode());
         LinearLayout col = popupColumn("New in " + Updater.self(this).versionName);
-        col.addView(item(R.drawable.ic_disc, "Glass that looks like glass", "It bends the cover at its edge, and shines once for each new song"));
-        col.addView(item(R.drawable.ic_next, "Swipe the disc", "On CD case only the CD slides out, and the next one slides in"));
-        col.addView(item(R.drawable.ic_play, "Smoother everywhere", "Covers, buttons, lyrics and song names all move softer"));
-        col.addView(item(R.drawable.ic_palette, "Themes and Controls", "Eight themes in Settings. Bars, sizes and buttons share one tab"));
+        col.addView(item(R.drawable.ic_lyrics, "Better lyrics", "They show up sooner, for more songs, and often light up word by word. Drag to look ahead"));
+        col.addView(item(R.drawable.ic_disc, "Every CD has a past", "Scratches, fingerprints, a crooked booklet, in a new case that mirrors a window"));
+        col.addView(item(R.drawable.ic_play, "Faster and smoother", "New songs start without a hiccup, and nothing jumps about any more"));
+        col.addView(item(R.drawable.ic_note, "A surprise", "Play a Christmas song. Just try it"));
         showPopup(col, "Got it");
     }
 

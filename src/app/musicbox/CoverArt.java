@@ -7,6 +7,8 @@ import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.ColorMatrix;
 import android.graphics.ColorMatrixColorFilter;
+import android.graphics.ColorMatrix;
+import android.graphics.ColorMatrixColorFilter;
 import android.graphics.ComposeShader;
 import android.graphics.LinearGradient;
 import android.graphics.Matrix;
@@ -25,7 +27,7 @@ final class CoverArt {
     static final int ROUND = 0, SCALLOP = 1, SHADOW = 2, GLASS = 3, CD = 4, CASE = 5;
     static final String[] NAMES = {"Rounded", "Soft scallop", "Colour shadow", "Glass edge", "CD", "CD case"};
     /** Light of the whole screen compared with the first one, measured over six albums. */
-    static final float[] LIGHT = {1, 0.78f, 1.05f, 1.03f, 0.93f, 1.04f};
+    static final float[] LIGHT = {1, 0.78f, 1.05f, 1.01f, 0.93f, 0.95f};
 
     /** The sizes below are for a cover this wide. */
     private static final float DESIGN = 236;
@@ -40,7 +42,7 @@ final class CoverArt {
     static boolean isRestless(int shape) { return shape == SCALLOP || shape == CD; }
 
     /** Room around the cover, as a share of its width. */
-    static float spare(int shape) { return shape == SHADOW ? 0.42f : shape == CASE ? 0.1f : shape == GLASS ? 0 : 0.01f; }
+    static float spare(int shape) { return shape == SHADOW ? 0.42f : shape == CASE || shape == GLASS ? 0 : 0.01f; }
 
     /** The outline alone, for songs without a cover. */
     static void trace(Path path, int shape, float size) {
@@ -51,10 +53,11 @@ final class CoverArt {
         else path.addRoundRect(0, 0, size, size, corner(shape) * size, corner(shape) * size, Path.Direction.CW);
     }
 
-    private static float corner(int shape) { return (shape == CASE ? 4 : shape == SHADOW ? 20 : 32) / DESIGN; }
+    /** As a share of the width. */
+    static float corner(int shape) { return (shape == CASE ? 4 : shape == SHADOW ? 20 : 32) / DESIGN; }
 
     /** @param size of the cover itself; the picture is bigger by {@link #spare} on each side */
-    static Bitmap make(Bitmap cover, int shape, int size) {
+    static Bitmap make(Bitmap cover, int shape, int size, int wear) {
         Bitmap b = cover.getConfig() == Bitmap.Config.HARDWARE ? cover.copy(Bitmap.Config.ARGB_8888, false) : cover;
         int spare = Math.round(size * spare(shape));
         Bitmap out = Bitmap.createBitmap(size + 2 * spare, size + 2 * spare, Bitmap.Config.ARGB_8888);
@@ -65,17 +68,16 @@ final class CoverArt {
         Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
 
         if (shape == SHADOW) drawShadow(canvas, b, size);
-        if (shape == CASE) drawCase(canvas, size, u, paint);
 
         Path path = new Path();
         trace(path, shape, size);
         paint.setShader(fill(b, size));
-        if (shape == CASE || shape == GLASS) canvas.drawRect(0, 0, size, size, paint); // Glass does the rest
+        if (shape == CASE || shape == GLASS) canvas.drawRect(0, 0, size, size, paint); // Glass and JewelCase do the rest
+        else if (shape == CD) drawPrint(canvas, size, u, paint, wear);
         else canvas.drawPath(path, paint);
         paint.setShader(null);
 
         if (shape == CD) drawDisc(canvas, size, u, paint);
-        else if (shape == CASE) drawGloss(canvas, size, u, paint);
         return out;
     }
 
@@ -216,6 +218,19 @@ final class CoverArt {
         return out;
     }
 
+    /** Bare plastic, and the cover printed on it a little beside the middle. */
+    private static void drawPrint(Canvas canvas, float size, float u, Paint print, int wear) {
+        float mid = size / 2;
+        Paint bare = new Paint(Paint.ANTI_ALIAS_FLAG);
+        bare.setColor(0xFFA9AEB7);
+        canvas.drawCircle(mid, mid, mid, bare);
+        float[] beside = Wear.offCentre(wear, size);
+        canvas.save();
+        canvas.translate(beside[0], beside[1]);
+        canvas.drawCircle(mid, mid, mid - 2.1f * u, print);
+        canvas.restore();
+    }
+
     /** What turns: the print, the grooves, the mirror with its marks, and the clear plastic around the hole. */
     private static void drawDisc(Canvas canvas, float size, float u, Paint paint) {
         float mid = size / 2, clear = CLEAR * size, mirror = MIRROR * size;
@@ -263,49 +278,45 @@ final class CoverArt {
         canvas.drawCircle(mid, mid, HOLE * size, paint);
     }
 
+    /** The light on the side that is all mirror: more of it, and far more colourful. */
+    static Bitmap mirrorShine(int size) {
+        Bitmap one = shine(size), out = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
+        Canvas canvas = new Canvas(out);
+        canvas.drawBitmap(one, 0, 0, null);
+        ColorMatrix strong = new ColorMatrix();
+        strong.setSaturation(3.2f);
+        Paint paint = new Paint();
+        paint.setColorFilter(new ColorMatrixColorFilter(strong));
+        paint.setBlendMode(BlendMode.PLUS);
+        canvas.drawBitmap(one, 0, 0, paint);
+        return out;
+    }
+
+    /** What a laser reads: a mirror that is a little duller as far as there is music on it. */
+    static Bitmap back(int size, int wear) {
+        Bitmap out = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
+        Canvas canvas = new Canvas(out);
+        float mid = size / 2f, u = size / DESIGN;
+        int[] tones = {0xFF9AA1B0, 0xFFA09FB4, 0xFF95A5AE, 0xFFA8A39B}; // each factory's own
+        int tone = tones[Math.floorMod(wear >> 3, tones.length)];
+        int dull = Color.rgb((Color.red(tone) + 90) / 2, (Color.green(tone) + 96) / 2, (Color.blue(tone) + 108) / 2);
+        Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        paint.setShader(new RadialGradient(mid, mid, mid, new int[]{tone, tone, dull, tone},
+                new float[]{0, 0.4f, 0.8f, 1}, Shader.TileMode.CLAMP));
+        canvas.drawCircle(mid, mid, mid, paint);
+        paint.setShader(null);
+        float music = mid * (0.72f + 0.2f * Math.floorMod(wear >> 6, 97) / 96f);
+        ring(canvas, mid, (music + MIRROR * size) / 2, music - MIRROR * size, 0x2E1B2030, paint);
+        ring(canvas, mid, music, 0.7f * u, 0x50FFFFFF, paint);
+        drawDisc(canvas, size, u, paint);
+        return out;
+    }
+
     private static void ring(Canvas canvas, float mid, float radius, float thick, int color, Paint paint) {
         paint.setStyle(Paint.Style.STROKE);
         paint.setStrokeWidth(thick);
         paint.setColor(color);
         canvas.drawCircle(mid, mid, radius, paint);
-    }
-
-    // ---- CD case ----
-
-    private static final float HINGE = 0.08f;
-
-    private static RectF box(float size) { return new RectF(-HINGE * size, 0, size, size); }
-
-    /** The black tray, and its ribbed hinge left of the cover. */
-    private static void drawCase(Canvas canvas, float size, float u, Paint paint) {
-        RectF box = box(size);
-        paint.setColor(0xFF121214);
-        canvas.drawRoundRect(box, 4 * u, 4 * u, paint);
-        canvas.save();
-        Path round = new Path();
-        round.addRoundRect(box, 4 * u, 4 * u, Path.Direction.CW);
-        canvas.clipPath(round);
-        for (float y = 0; y < size; y += 6 * u) {
-            paint.setColor(0xFF26272B);
-            canvas.drawRect(box.left, y, -0.005f * size, y + 3 * u, paint);
-            paint.setColor(0xFF0D0D0F);
-            canvas.drawRect(box.left, y + 3 * u, -0.005f * size, y + 6 * u, paint);
-        }
-        canvas.restore();
-        paint.setColor(WHITE);
-    }
-
-    private static void drawGloss(Canvas canvas, float size, float u, Paint paint) {
-        RectF box = box(size);
-        paint.setShader(shine(118, box, new float[]{0.3f, 0.07f, 0, 0, 0.1f, 0},
-                new float[]{0, 0.34f, 0.343f, 0.72f, 0.723f, 0.88f}));
-        canvas.drawRoundRect(box, 4 * u, 4 * u, paint);
-        paint.setShader(null);
-        paint.setStyle(Paint.Style.STROKE);
-        paint.setStrokeWidth(u);
-        paint.setColor(white(0.34f));
-        box.inset(-u / 2, -u / 2);
-        canvas.drawRoundRect(box, 4.5f * u, 4.5f * u, paint);
     }
 
     /** A sunset, for showing the styles while no song has a cover. */
