@@ -25,7 +25,7 @@ final class BoxView extends LinearLayout {
     static final int OUTLINED = 1;
     /** Big cover, no box. */
     static final int COVER = 2;
-    static final String[] STYLE_NAMES = {"Filled", "Outlined", "Big cover"};
+    static final String[] STYLE_NAMES = {"Filled", "Outlined", "Cover"};
 
     interface Controls {
         void previous();
@@ -96,7 +96,7 @@ final class BoxView extends LinearLayout {
         names.addView(artist, new LayoutParams(-1, height(artist)));
 
         cover = new CoverView(c, Prefs.cover(c), dp(big ? 32 : 18));
-        if (Prefs.is(c, Prefs.SPIN)) cover.letTurn();
+        if (Prefs.is(c, Prefs.ANIMATION)) cover.animateIt();
         lyrics = new LyricsView(c, dp(32));
         lyrics.setVisibility(INVISIBLE);
         art = new ArtView(c, big, new ArtView.Gestures() {
@@ -255,15 +255,7 @@ final class BoxView extends LinearLayout {
     /** Whether up and down on this place is free: not on the bar and buttons, nor on lyrics, which scroll. */
     boolean isFreeAt(float x, float y) {
         if (x < 0 || y < 0 || x >= getWidth() || y >= getHeight()) return true;
-        int part = partAt(x, y);
-        return part != CONTROLS && !(part == ART && flipped);
-    }
-
-    /** What is at a place in this box, for the settings screen. */
-    static final int NAMES = 0, ART = 1, CONTROLS = 2;
-
-    int partAt(float x, float y) {
-        return y >= placeOf(line).top ? CONTROLS : placeOf(art).contains((int) x, (int) y) ? ART : NAMES;
+        return y < placeOf(line).top && !(flipped && placeOf(art).contains((int) x, (int) y));
     }
 
     boolean isPainted() { return scheme != null; }
@@ -340,15 +332,18 @@ final class BoxView extends LinearLayout {
         if (quiet) fade(play, !on);
     }
 
-    /** Slows the wave and the CD down to save battery, while they still look alive. */
+    /** Slows the wave and the cover down to save battery, while they still look alive. */
     void setSlow(boolean on) {
         line.setSlow(on);
         cover.setSlow(on);
     }
 
+    /** Shows the cover's animation right away. */
+    void demo() { cover.demo(); }
+
     private void move() {
         line.setWaving(playing && !calm);
-        cover.setSpinning(playing && !calm);
+        cover.setPlaying(playing && !calm);
     }
 
     /**
@@ -365,7 +360,7 @@ final class BoxView extends LinearLayout {
         cover.animate().alpha(to).setDuration(on ? 1_500 : 180);
     }
 
-    /** Stops the wave and the CD to save battery. */
+    /** Stops the wave and the cover to save battery. */
     void setCalm(boolean on) {
         calm = on;
         move();

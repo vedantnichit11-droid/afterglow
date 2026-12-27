@@ -58,6 +58,8 @@ final class HeroView extends ViewGroup implements BoxView.Controls {
         rebuildClock();
     }
 
+    void demo() { box.demo(); }
+
     void rebuildClock() {
         Context c = getContext();
         if (clock != null) removeView(clock);
@@ -112,28 +114,8 @@ final class HeroView extends ViewGroup implements BoxView.Controls {
     @Override public void next() {}
     @Override public void seek(float to) {}
 
-    /** The box is only a picture here: a tap picks the part to change. */
+    /** The box is only a picture here: taps go to the preview. */
     @Override public boolean onInterceptTouchEvent(MotionEvent e) { return true; }
-
-    static final int OUTSIDE = 0, ON_CLOCK = 1, ON_NAMES = 2, ON_COVER = 3, ON_CONTROLS = 4;
-    private float touchX = -1, touchY;
-
-    @Override public boolean onTouchEvent(MotionEvent e) {
-        touchX = e.getX();
-        touchY = e.getY();
-        return super.onTouchEvent(e);
-    }
-
-    /** What the last tap was on. A click without a finger, as from a screen reader, is on nothing. */
-    int tapped() {
-        float x = touchX, mid = getWidth() / 2f, half = getResources().getDisplayMetrics().widthPixels * scale / 2;
-        touchX = -1;
-        if (Math.abs(x - mid) > half || touchY > getHeight() - dp(UNDER_PHONE_DP)) return OUTSIDE;
-        float inX = (x - mid) / scale + box.getWidth() / 2f, inY = (touchY - box.getBottom()) / scale + box.getHeight();
-        if (inY < 0) return ON_CLOCK;
-        int part = box.partAt(inX, inY);
-        return part == BoxView.CONTROLS ? ON_CONTROLS : part == BoxView.ART ? ON_COVER : ON_NAMES;
-    }
 
     @Override protected void onMeasure(int w, int h) {
         int screen = getResources().getDisplayMetrics().widthPixels;
