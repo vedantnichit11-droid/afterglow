@@ -11,6 +11,7 @@ import android.content.IntentFilter;
 import android.content.res.Resources;
 import android.graphics.Color;
 import android.graphics.Rect;
+import android.graphics.drawable.Drawable;
 import android.hardware.Sensor;
 import android.hardware.SensorEvent;
 import android.hardware.SensorEventListener;
@@ -43,6 +44,7 @@ import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Random;
 
@@ -89,6 +91,11 @@ public class BoxActivity extends Activity implements BoxView.Controls {
 
     static void close() {
         if (current != null) current.dismiss();
+    }
+
+    /** It got ready for nothing. Unlike after {@link #close}, the phone goes on waiting to be picked up. */
+    static void putAway() {
+        if (current != null && !current.isFinishing()) current.finish();
     }
 
     static void unlocked() {
@@ -143,7 +150,8 @@ public class BoxActivity extends Activity implements BoxView.Controls {
     private MessageIcons icons;
     private int driftX, driftY, iconsTop;
     private SnowView snow;
-    private TextView charging;
+    /** How it charges, or the offer to save. */
+    private TextView underBox;
     private View curtain;
     private EyelidsView eyelids;
     private SideLine sideLine;
@@ -169,9 +177,23 @@ public class BoxActivity extends Activity implements BoxView.Controls {
         }
     });
 
+    private long wentBackAt;
+    private final Runnable startedOver = () -> {
+        if (box.isBetweenSongs() && this.coming == null && box.isShowing(Song.of(controller).title)) box.startedOver();
+    };
+
     private final MediaController.Callback mediaCallback = new MediaController.Callback() {
         @Override public void onMetadataChanged(MediaMetadata m) { showSong(false); }
-        @Override public void onPlaybackStateChanged(PlaybackState s) { showState(); }
+        @Override public void onPlaybackStateChanged(PlaybackState s) {
+            showState();
+            if (s == null || !box.isBetweenSongs()) return;
+            if (s.getState() != PlaybackState.STATE_PLAYING && MediaWatcher.isPlaying(s)) box.keepWaiting(); // still loading
+            // Going back starts a song over that has played for a while. A new title may still follow, though.
+            if (wentBackAt != 0 && s.getPosition() < 1_500 && s.getLastPositionUpdateTime() >= wentBackAt) {
+                handler.removeCallbacks(startedOver);
+                handler.postDelayed(startedOver, 350);
+            }
+        }
         @Override public void onSessionDestroyed() { pickSession(); }
     };
 
@@ -184,6 +206,7 @@ public class BoxActivity extends Activity implements BoxView.Controls {
     private final Runnable tick = new Runnable() {
         @Override public void run() {
             showProgress();
+            if (!preview) LiveCount.tick(BoxActivity.this);
             // With the numbers hidden, the line finds its own way.
             handler.postDelayed(this, box.isQuiet() && !box.isFlipped() ? 10_000 : 1_000);
         }
@@ -288,9 +311,17 @@ public class BoxActivity extends Activity implements BoxView.Controls {
     };
 
     private final Runnable showMessages = () -> {
-        List<MessageIcons.Message> list = MediaWatcher.messages();
-        icons.show(list.isEmpty() && preview ? MessageIcons.samples(this) : list);
+        List<MessageIcons.Message> list = MessageIcons.wanted(this) ? MediaWatcher.messages() : new ArrayList<>();
+        if (list.isEmpty() && preview) list = MessageIcons.samples(this);
+        String update = preview ? null : Updater.unheard(this);
+        if (update != null) {
+            PendingIntent settings = PendingIntent.getActivity(this, 0, new Intent(this, MainActivity.class), PendingIntent.FLAG_IMMUTABLE);
+            list.add(0, new MessageIcons.Message(getPackageName(), "Afterglow " + update + " is here", null,
+                    getDrawable(R.drawable.ic_update), settings, false));
+        }
+        icons.show(list);
     };
+    private final Runnable lookForUpdate = () -> Updater.lookQuietly(this);
 
     /** Paused and left alone: goes dark, and comes back with the music. */
     private boolean pausedDark;
@@ -361,12 +392,13 @@ public class BoxActivity extends Activity implements BoxView.Controls {
             sessionManager.addOnActiveSessionsChangedListener(sessionsChanged, MediaWatcher.component(this));
         }
         getSystemService(AudioManager.class).addOnModeChangedListener(getMainExecutor(), calls);
-        SensorManager sensors = getSystemService(SensorManager.class);
-        Sensor s = sensors.getDefaultSensor(Sensor.TYPE_LIGHT);
         nextRoom = room; // a change that was waiting is gone
-        if (s != null && isSaving()) sensors.registerListener(light, s, SensorManager.SENSOR_DELAY_NORMAL, 1_000_000, handler);
+        senseLight(isSaving());
         pickSession();
         if (icons != null) showMessages.run();
+        // Once everything that moves has settled.
+        if (!preview && Updater.isPossible(this)) handler.postDelayed(lookForUpdate, 6_000);
+        LiveCount.begin();
         handler.post(tick);
         handler.postDelayed(drift, DRIFT_MS);
         stir();
@@ -391,7 +423,7 @@ public class BoxActivity extends Activity implements BoxView.Controls {
         box.stopLyrics();
         unregisterReceiver(battery);
         getSystemService(AudioManager.class).removeOnModeChangedListener(calls);
-        getSystemService(SensorManager.class).unregisterListener(light);
+        senseLight(false);
         sessionManager.removeOnActiveSessionsChangedListener(sessionsChanged);
         follow(null);
         if (isFinishing()) return;
@@ -631,7 +663,40 @@ public class BoxActivity extends Activity implements BoxView.Controls {
 
     /** The phone's own battery saver asks for the same. */
     private boolean isSaving() {
-        return Prefs.is(this, Prefs.SAVER) || getSystemService(PowerManager.class).isPowerSaveMode();
+        return Prefs.is(this, Prefs.SAVER) || Prefs.is(this, Prefs.SAVE_NOW) || low && Prefs.is(this, Prefs.LOW_SAVER)
+                || getSystemService(PowerManager.class).isPowerSaveMode();
+    }
+
+    /** Nearly empty and not charging. */
+    private static final int LOW_PERCENT = 10;
+    private boolean low, sensing;
+
+    private void setLow(boolean now) {
+        if (now == low) return;
+        boolean before = isSaving();
+        low = now;
+        followSaving(before);
+    }
+
+    private void followSaving(boolean before) {
+        if (isSaving() == before) return;
+        Log.i("Afterglow", before ? "no need to save any more" : "saving battery");
+        if (!visible) return;
+        senseLight(isSaving());
+        if (!isSaving()) nextRoom = room = 1;
+        setBrightness(share);
+        if (!resting) liven(); // slows down again by itself if it should
+    }
+
+    /** How bright the room is only matters for saving. */
+    private void senseLight(boolean on) {
+        SensorManager sensors = getSystemService(SensorManager.class);
+        Sensor s = sensors.getDefaultSensor(Sensor.TYPE_LIGHT);
+        if (s == null || on == sensing) return;
+        sensing = on;
+        handler.removeCallbacks(newRoom);
+        if (on) sensors.registerListener(light, s, SensorManager.SENSOR_DELAY_NORMAL, 1_000_000, handler);
+        else sensors.unregisterListener(light);
     }
 
     private void setBrightness(float share) {
@@ -646,6 +711,7 @@ public class BoxActivity extends Activity implements BoxView.Controls {
     // ---- buttons ----
 
     @Override public void previous() {
+        wentBackAt = SystemClock.elapsedRealtime();
         if (controller != null) controller.getTransportControls().skipToPrevious();
     }
 
@@ -656,6 +722,7 @@ public class BoxActivity extends Activity implements BoxView.Controls {
     }
 
     @Override public void next() {
+        wentBackAt = 0;
         if (controller != null) controller.getTransportControls().skipToNext();
     }
 
@@ -664,7 +731,7 @@ public class BoxActivity extends Activity implements BoxView.Controls {
     }
 
     @Override public void quieted(boolean quiet) {
-        BoxView.fade(charging, !quiet);
+        BoxView.fade(underBox, !quiet);
         if (quiet) return;
         handler.removeCallbacks(tick);
         handler.post(tick);
@@ -801,6 +868,7 @@ public class BoxActivity extends Activity implements BoxView.Controls {
             news = true;
             return;
         }
+        if (song.title != null && !box.isShowing(song.title)) box.keepWaiting();
         // After a skip, players send the new title first and its cover a moment later. Keep the last
         // song up until both are here, so the box changes once instead of flickering.
         if (!ready && controller != null && box.isPainted() && box.hasCover() && !song.coverIsSure) {
@@ -897,8 +965,59 @@ public class BoxActivity extends Activity implements BoxView.Controls {
         int level = i.getIntExtra(BatteryManager.EXTRA_LEVEL, 0);
         int scale = Math.max(1, i.getIntExtra(BatteryManager.EXTRA_SCALE, 100));
         int percent = Math.round(100f * level / scale);
-        charging.setText(percent >= 100 ? "Fully charged" : "Charging at " + percent + "%");
-        charging.setVisibility(plugged ? View.VISIBLE : View.INVISIBLE);
+        setLow(!plugged && percent < LOW_PERCENT);
+        if (plugged || percent >= OFFER_PERCENT) {
+            offering = false;
+            handler.removeCallbacks(offered);
+            boolean before = isSaving(), saved = Prefs.is(this, Prefs.SAVE_NOW);
+            Prefs.charged(this);
+            if (saved) followChoice(before);
+        } else if (!offering && !preview && !Prefs.is(this, Prefs.OFFERED) && Prefs.offAfter(this) != Prefs.EACH_SONG) {
+            offering = true;
+        }
+        if (offering && !handler.hasCallbacks(offered)) handler.postDelayed(offered, OFFERED_MS);
+        this.percent = percent;
+        underBox.setText(offering ? offer() : percent >= 100 ? "Fully charged" : "Charging at " + percent + "%");
+        underBox.setCompoundDrawablesRelative(offering ? leaf : null, null, null, null);
+        underBox.setClickable(offering);
+        underBox.setVisibility(offering || plugged ? View.VISIBLE : View.INVISIBLE);
+    }
+
+    // ---- the offer to save, once between two charges ----
+
+    private static final int OFFER_PERCENT = 30;
+    private static final long OFFERED_MS = 4_000;
+    private boolean offering;
+    private int percent;
+    private Drawable leaf;
+    /** Seen for long enough. It stays while this box does. */
+    private final Runnable offered = () -> Prefs.set(this, Prefs.OFFERED, true);
+
+    private String offer() {
+        return Prefs.is(this, Prefs.SAVE_NOW) ? "Saving until you charge" : percent + "% \u00b7 Tap to save battery";
+    }
+
+    /** Each song for a moment, then dark, and everything slower. A second tap takes it back. */
+    private void saveOrNot() {
+        if (!offering) return;
+        if (box.isQuiet()) { // it can't be seen, so it can't be meant
+            box.setQuiet(false);
+            return;
+        }
+        boolean before = isSaving();
+        Prefs.set(this, Prefs.SAVE_NOW, !Prefs.is(this, Prefs.SAVE_NOW));
+        Prefs.set(this, Prefs.OFFERED, true);
+        underBox.setText(offer());
+        tickle();
+        followChoice(before);
+    }
+
+    /** The screen timers go by the new choice. */
+    private void followChoice(boolean before) {
+        followSaving(before);
+        if (!visible || resting) return;
+        stir();
+        showState();
     }
 
     // ---- looks ----
@@ -915,18 +1034,28 @@ public class BoxActivity extends Activity implements BoxView.Controls {
         box.setSnow(snow);
         root.addView(snow, new FrameLayout.LayoutParams(-1, -1)); // behind everything
 
-        charging = new TextView(this);
-        charging.setTextSize(14);
-        charging.setTypeface(Fonts.text(this, Fonts.MEDIUM));
-        charging.setTextColor(0xFFAEA9B1);
-        charging.setGravity(Gravity.CENTER);
+        underBox = new TextView(this);
+        underBox.setTextSize(14);
+        underBox.setTypeface(Fonts.text(this, Fonts.MEDIUM));
+        underBox.setTextColor(0xFFAEA9B1);
+        underBox.setGravity(Gravity.CENTER);
 
         column = new LinearLayout(this);
         column.setOrientation(LinearLayout.VERTICAL);
         column.addView(box, new LinearLayout.LayoutParams(-1, -2));
-        LinearLayout.LayoutParams chargingLp = new LinearLayout.LayoutParams(-1, -2);
-        chargingLp.topMargin = dp(CHARGING_GAP_DP);
-        column.addView(charging, chargingLp);
+        underBox.setCompoundDrawablePadding(dp(6));
+        int around = dp(14); // easier to hit, without taking more room
+        underBox.setPadding(around, around, around, around);
+        underBox.setOnClickListener(v -> saveOrNot());
+        underBox.setClickable(false);
+        leaf = getDrawable(R.drawable.ic_leaf);
+        leaf.setBounds(0, 0, dp(14), dp(14)); // not taller than the text, or the cover would move
+        leaf.setTint(0xFFAEA9B1);
+        LinearLayout.LayoutParams chargingLp = new LinearLayout.LayoutParams(-2, -2);
+        chargingLp.gravity = Gravity.CENTER_HORIZONTAL;
+        chargingLp.topMargin = dp(CHARGING_GAP_DP) - around;
+        chargingLp.bottomMargin = -around;
+        column.addView(underBox, chargingLp);
         FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
                 boxWidth(getResources()), -2, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
         lp.bottomMargin = columnBottom(getResources());
@@ -941,7 +1070,7 @@ public class BoxActivity extends Activity implements BoxView.Controls {
         FrameLayout.LayoutParams clockLp = new FrameLayout.LayoutParams(-1, -2, Gravity.TOP);
         clockLp.topMargin = clockTop(getResources());
         root.addView(clock, root.indexOfChild(column), clockLp); // a hat may cover a bit of it
-        if (MessageIcons.wanted(this)) {
+        if (MessageIcons.wanted(this) || !preview && Updater.unheard(this) != null) {
             // On its own, so an icon coming or going moves nothing else.
             icons = new MessageIcons(this, this::openMessage);
             FrameLayout.LayoutParams iconsLp = new FrameLayout.LayoutParams(-1, -2, Gravity.TOP);
@@ -955,7 +1084,7 @@ public class BoxActivity extends Activity implements BoxView.Controls {
             clock.setPivotY(0);
             clock.setScaleX(scale);
             clock.setScaleY(scale);
-            iconsTop = Math.round(clock.getHeight() * scale) + dp(MessageIcons.OFFSET_DP);
+            iconsTop = clock.getVisibility() == View.GONE ? 0 : Math.round(clock.getHeight() * scale) + dp(MessageIcons.OFFSET_DP);
             placeIcons();
         });
 

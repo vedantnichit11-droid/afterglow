@@ -316,6 +316,15 @@ final class BoxView extends LinearLayout {
 
     boolean isPainted() { return scheme != null; }
 
+    /** The cover was swiped away, and no other has come yet. */
+    boolean isBetweenSongs() { return art.isAway(); }
+
+    /** The next song will come, but takes a while. */
+    void keepWaiting() { art.keepWaiting(); }
+
+    /** Swiping back only took this song to its beginning. */
+    void startedOver() { art.arrive(); }
+
     boolean hasCover() { return cover.cover() != null; }
 
     boolean isShowing(String t) { return t != null && t.contentEquals(title.getText()); }

@@ -4,8 +4,10 @@ import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Paint;
+import android.graphics.Rect;
 import android.graphics.Typeface;
 import android.util.TypedValue;
 import android.view.Gravity;
@@ -18,18 +20,19 @@ import java.util.ArrayList;
 import java.util.Calendar;
 import java.util.List;
 
-/** The clock above the music, in one of seven faces. */
+/** The clock above the music, in one of eight faces. */
 final class ClockView extends LinearLayout {
     static final int PLAIN = 0xFFE6E1E5;
 
-    static final int STACKED = 0, ELEGANT = 1, HALF_WORDS = 2, TOWER = 3, NUMERALS = 4, NEON = 5, SLENDER = 6;
-    static final String[] NAMES = {"Stacked", "Elegant", "Half words", "Tower", "Numerals", "Neon", "Slender"};
-    /** Light of the whole screen compared with Elegant, measured over six albums. */
-    static final float[] LIGHT = {1.23f, 1, 1, 1.17f, 0.93f, 1.06f, 1.12f};
+    /** The numbers are stored. 1 and 2 were Elegant and Half words, until 3.17. */
+    static final int STACKED = 0, TOWER = 3, NUMERALS = 4, NEON = 5, SLENDER = 6, THIN = 7, STRAIGHT = 8, ONE_BIT = 9;
+    /** As they stand in the settings. */
+    static final int[] FACES = {STACKED, TOWER, NUMERALS, NEON, SLENDER, THIN, STRAIGHT, ONE_BIT};
+    static final String[] NAMES = {"Stacked", null, null, "Tower", "Numerals", "Neon", "Slender", "Light", "Straight", "One bit"};
     /** Leaves room for the big album cover below. */
-    private static final float[] SMALL = {0.6f, 0.89f, 0.66f, 0.6f, 0.72f, 0.89f, 0.89f};
+    private static final float[] SMALL = {0.6f, 1, 1, 0.6f, 0.72f, 0.89f, 0.89f, 0.89f, 0.89f, 0.89f};
     /** Fits a tile of the settings screen. */
-    private static final float[] TINY = {0.16f, 0.29f, 0.21f, 0.175f, 0.21f, 0.28f, 0.22f};
+    private static final float[] TINY = {0.16f, 1, 1, 0.175f, 0.21f, 0.28f, 0.22f, 0.24f, 0.24f, 0.2f};
 
     /** Sizes below are for a screen this wide. */
     private static final float DESIGN_DP = 384;
@@ -39,11 +42,11 @@ final class ClockView extends LinearLayout {
     private final float unit;
     private final boolean hours24;
     private final List<TextView> texts = new ArrayList<>();
-    private TextView word;
     private Hands hands;
+    private Dots dots;
     private TextClock date;
 
-    /** Word and hands don't run by themselves as a TextClock does. */
+    /** What is drawn here doesn't run by itself as a TextClock does. */
     private final BroadcastReceiver minute = new BroadcastReceiver() {
         @Override public void onReceive(Context c, Intent i) { showTime(); }
     };
@@ -65,16 +68,6 @@ final class ClockView extends LinearLayout {
         unit = scale * Math.min(getResources().getDisplayMetrics().density, width / DESIGN_DP);
         float dateGap = 18;
         switch (face) {
-            case ELEGANT:
-                time(Fonts.clock(c, "elegant.ttf"), 120.5f, "h:mm", "HH:mm", 0);
-                break;
-            case HALF_WORDS:
-                word = new TextView(c);
-                // Room for the tail of the g in "eight", taken back by the digits below.
-                word.setPadding(0, 0, 0, Math.round(24 * unit));
-                place(word, Fonts.clock(c, "elegant.ttf"), 110, 0);
-                time(Fonts.clock(c, "elegant.ttf"), 128, "mm", "mm", -12);
-                break;
             case TOWER:
                 time(Fonts.clock(c, "tower.ttf"), 134, "hh", "HH", 0);
                 time(Fonts.clock(c, "tower.ttf"), 134, "mm", "mm", 3);
@@ -90,6 +83,24 @@ final class ClockView extends LinearLayout {
                 break;
             case SLENDER:
                 time(Fonts.clock(c, "slender.ttf"), 198, "h:mm", "HH:mm", 0);
+                break;
+            case THIN:
+                time(Fonts.flex(c, "'wght' 200, 'wdth' 100, 'ROND' 100"), 146, "h:mm", "HH:mm", 0);
+                texts.get(0).setLetterSpacing(-0.04f);
+                dateGap = -4; // this font brings its own
+                break;
+            case STRAIGHT:
+                time(Fonts.clock(c, "straight.ttf"), 132, "h:mm", "HH:mm", 0);
+                texts.get(0).setLetterSpacing(-0.05f);
+                dateGap = 2;
+                break;
+            case ONE_BIT:
+                dots = new Dots(c, Math.max(1, Math.round(3.4f * unit)), !withDate);
+                LayoutParams size = new LayoutParams(Dots.WIDE * dots.cell, Dots.TALL * dots.cell);
+                size.gravity = Gravity.CENTER_HORIZONTAL;
+                size.topMargin = Math.round(18 * unit);
+                addView(dots, size);
+                dateGap = 24;
                 break;
             default:
                 Typeface wide = Fonts.flex(c, "'wght' 900, 'wdth' 125, 'ROND' 100");
@@ -121,12 +132,13 @@ final class ClockView extends LinearLayout {
     void setColor(int color) {
         for (TextView t : texts) t.setTextColor(color);
         if (hands != null) hands.setColor(color);
+        if (dots != null) dots.setColor(color);
         if (date != null) date.setTextColor(Scheme.alpha(color, 0xC0));
     }
 
     @Override protected void onAttachedToWindow() {
         super.onAttachedToWindow();
-        if (word == null && hands == null) return;
+        if (hands == null && dots == null) return;
         IntentFilter f = new IntentFilter(Intent.ACTION_TIME_TICK);
         f.addAction(Intent.ACTION_TIME_CHANGED);
         f.addAction(Intent.ACTION_TIMEZONE_CHANGED);
@@ -135,15 +147,19 @@ final class ClockView extends LinearLayout {
     }
 
     @Override protected void onDetachedFromWindow() {
-        if (word != null || hands != null) getContext().unregisterReceiver(minute);
+        if (hands != null || dots != null) getContext().unregisterReceiver(minute);
         super.onDetachedFromWindow();
     }
 
     private void showTime() {
         Calendar now = Calendar.getInstance();
-        if (word != null) word.setText(HOURS[now.get(Calendar.HOUR)]);
         if (hands != null) hands.setTime(now.get(Calendar.HOUR), now.get(Calendar.MINUTE));
+        if (dots == null) return;
+        int hour = hours24 ? now.get(Calendar.HOUR_OF_DAY) : now.get(Calendar.HOUR) == 0 ? 12 : now.get(Calendar.HOUR);
+        dots.setTime(hours24 ? two(hour) : "" + hour, two(now.get(Calendar.MINUTE)));
     }
+
+    private static String two(int n) { return n < 10 ? "0" + n : "" + n; }
 
     private void time(Typeface font, float size, String format12, String format24, float gap) {
         TextClock t = new TextClock(getContext());
@@ -209,6 +225,83 @@ final class ClockView extends LinearLayout {
             canvas.rotate(angle, 50, 50);
             canvas.drawLine(50, 50, 50, 50 - length, paint);
             canvas.restore();
+        }
+    }
+
+    /** Pixel digits that thin out into dots, as pictures did on screens with only black and white. */
+    private static final class Dots extends View {
+        /** In pixels of its own. */
+        static final int WIDE = 76, TALL = 42;
+        private static final int FADES_AT = 14;
+        /** Seven rows of five each. */
+        private static final String[] DIGITS = {
+                "01110110111101111011110111101101110", "00110011100011000110001100011001111",
+                "01110110110001100110011001100011111", "11110000110001101110000110001111110",
+                "00111011111101111011111110001100011", "11111110001111000011000111101101110",
+                "01110110001100011110110111101101110", "11111000110001100110001100110001100",
+                "01110110111101101110110111101101110", "01110110111101101111000110001101110"};
+        /** Which of 16 neighbours goes first as it fades, evenly spread. */
+        private static final int[] ORDER = {0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5};
+
+        final int cell;
+        /** In one colour: a tile's. Otherwise the cover's colour only comes in further down. */
+        private final boolean even;
+        private final Bitmap picture = Bitmap.createBitmap(WIDE, TALL, Bitmap.Config.ARGB_8888);
+        private final Paint hard = new Paint(); // no smoothing between the pixels
+        private final Rect place = new Rect();
+        private String hours = "", minutes = "";
+        private int color;
+
+        Dots(Context c, int cell, boolean even) {
+            super(c);
+            this.cell = cell;
+            this.even = even;
+            hard.setFilterBitmap(false);
+        }
+
+        void setColor(int to) {
+            if (to == color) return;
+            color = to;
+            paint();
+        }
+
+        void setTime(String h, String m) {
+            if (h.equals(hours) && m.equals(minutes)) return;
+            hours = h;
+            minutes = m;
+            setContentDescription(h + ":" + m);
+            paint();
+        }
+
+        private void paint() {
+            picture.eraseColor(0);
+            int big = hours.length() > 1 ? 3 : 4; // pixels to a dot of the letters
+            int x = (WIDE - (6 * (hours.length() + 2) + 1) * big) / 2;
+            for (int i = 0; i < hours.length(); i++, x += 6 * big) digit(hours.charAt(i) - '0', x, big);
+            block(x, 2 * 6, big);
+            block(x, 4 * 6, big);
+            x += 2 * big;
+            for (int i = 0; i < minutes.length(); i++, x += 6 * big) digit(minutes.charAt(i) - '0', x, big);
+            invalidate();
+        }
+
+        private void digit(int n, int x, int big) {
+            for (int i = 0; i < 35; i++) if (DIGITS[n].charAt(i) == '1') block(x + i % 5 * big, i / 5 * 6, big);
+        }
+
+        private void block(int left, int top, int big) {
+            for (int y = top; y < top + 6; y++) {
+                float stays = 1.1f - Math.max(0, y - FADES_AT) / 38f, tinted = Math.max(0, y - 8) / 34f;
+                int c = even ? color : Scheme.mix(PLAIN, color, tinted);
+                for (int x = left; x < left + big; x++) {
+                    if ((ORDER[(y & 3) * 4 + (x & 3)] + 0.5f) / 16 < stays) picture.setPixel(x, y, c);
+                }
+            }
+        }
+
+        @Override protected void onDraw(Canvas canvas) {
+            place.set(0, 0, getWidth(), getHeight());
+            canvas.drawBitmap(picture, null, place, hard);
         }
     }
 }

@@ -9,7 +9,8 @@ import android.text.format.DateFormat;
 final class Prefs {
     static final String ENABLED = "enabled", CLOCK = "clock", DIM = "dim", CHARGING_ONLY = "charging_only",
             HALO = "halo", TINT = "tint", TILE_ADDED = "tile_added", GUIDE_SEEN = "guide_seen", LYRICS = "lyrics",
-            HOURS24 = "hours24", MESSAGES = "messages", SAVER = "saver",
+            HOURS24 = "hours24", MESSAGES = "messages", SAVER = "saver", LOW_SAVER = "low_saver",
+            SAVE_NOW = "save_now", OFFERED = "save_offered", COUNT = "count", COUNT_TOLD = "count_told",
             LIFT = "lift", PLAIN_BAR = "plain_bar", ANIMATION = "spin"; // 3.13 only had it for the CD
 
     private Prefs() {}
@@ -45,9 +46,10 @@ final class Prefs {
                 .putBoolean(LIFT, true).putInt("level", STANDARD).apply();
     }
 
-    /** Extras are off until chosen; the app itself, the halo, the energy saver and the animation start on. */
+    /** Extras are off until chosen; the app itself, the halo, both energy savers, the animation and the count start on. */
     static boolean is(Context c, String key) {
-        return p(c).getBoolean(key, ENABLED.equals(key) || HALO.equals(key) || SAVER.equals(key) || ANIMATION.equals(key));
+        return p(c).getBoolean(key, ENABLED.equals(key) || HALO.equals(key) || SAVER.equals(key) || LOW_SAVER.equals(key)
+                || ANIMATION.equals(key) || COUNT.equals(key));
     }
     static void set(Context c, String key, boolean on) { p(c).edit().putBoolean(key, on).apply(); }
 
@@ -71,15 +73,27 @@ final class Prefs {
     static final int EACH_SONG = -1;
     /** Minutes until the box goes dark by itself, 0 for never. */
     private static final int[] OFF_AFTER = {0, EACH_SONG, 5, 15, 30};
-    static int offAfter(Context c) { return p(c).getInt("off_after", 0); }
+    static int offAfter(Context c) { return is(c, SAVE_NOW) ? EACH_SONG : p(c).getInt("off_after", 0); }
     static void nextOffAfter(Context c) {
+        if (is(c, SAVE_NOW)) { // back to the own choice first
+            set(c, SAVE_NOW, false);
+            return;
+        }
         int now = offAfter(c), i = 0;
         while (i < OFF_AFTER.length - 1 && OFF_AFTER[i] != now) i++;
         p(c).edit().putInt("off_after", OFF_AFTER[(i + 1) % OFF_AFTER.length]).apply();
     }
 
+    /** On the charger, or full enough again: the saving someone tapped for is over, and may be offered again later. */
+    static void charged(Context c) {
+        if (is(c, SAVE_NOW) || is(c, OFFERED)) p(c).edit().remove(SAVE_NOW).remove(OFFERED).apply();
+    }
+
     /** One of the ClockView faces. Not "face", which numbered the four clocks before 3.9. */
-    static int face(Context c) { return p(c).getInt("clock_face", ClockView.STACKED); }
+    static int face(Context c) {
+        int v = p(c).getInt("clock_face", ClockView.STACKED);
+        return ClockView.NAMES[v] == null ? ClockView.SLENDER : v; // gone since 3.17
+    }
     static void setFace(Context c, int v) { p(c).edit().putInt("clock_face", v).apply(); }
 
     /** Follows the phone until chosen in the app. */
@@ -95,6 +109,14 @@ final class Prefs {
     static void setRelease(Context c, String answer, long at) {
         p(c).edit().putString("release", answer).putLong("looked_at", at).apply();
     }
+
+    /** When the counter last heard from this phone, see LiveCount. It stays on the phone. */
+    static long countedAt(Context c) { return p(c).getLong("counted_at", 0); }
+    static void setCountedAt(Context c, long at) { p(c).edit().putLong("counted_at", at).apply(); }
+
+    /** The newest version the user has heard of, so the box needn't point it out any more. */
+    static String updateSeen(Context c) { return p(c).getString("update_seen", null); }
+    static void setUpdateSeen(Context c, String version) { p(c).edit().putString("update_seen", version).apply(); }
 
     /** When an update was handed to Android, 0 if none is. Written at once: the app is closed for it. */
     static long updating(Context c) { return p(c).getLong("updating", 0); }

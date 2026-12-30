@@ -1,73 +1,146 @@
 package app.musicbox;
 
-import java.util.Arrays;
 import java.util.Random;
 
-/** Plays made-up movements to Pickup, at 25 readings a second. Run it with build\classes on the class path. */
+/**
+ * Plays made-up movements to Pickup, at 25 readings a second. Lifts take half a second to four seconds, as people do.
+ * Run it with build\classes on the class path.
+ */
 class PickupTest {
-    private static final long STEP = 40_000_000L;
-    private static final double JOLT = 1_000;
+    private static final double STEP = 0.04;
     private static int wrong;
 
-    /** Angles in degrees over time: 0 lies on its back, 90 stands upright, 180 lies on its face, below 0 hangs down. */
-    private static long run(int answerAfter, boolean covered, double... angles) {
-        Pickup p = new Pickup();
-        Random r = new Random(4);
-        long now = 1_000_000_000L;
-        int asked = 0;
-        for (int i = 0; i < 50; i++) if (step(p, angles[0], r, now += STEP, false, false)) return 0;
-        long start = now;
-        for (double a : angles) {
-            asked = p.isRising() ? asked + 1 : 0;
-            boolean answered = asked >= answerAfter;
-            if (step(p, a, r, now += STEP, answered, answered && covered)) return (now - start) / 1_000_000;
+    /** A phone in the hand of someone, or not. Angles: 0 lies on its back, 90 stands upright, below 0 hangs down. */
+    static final class Phone {
+        final Pickup pickup = new Pickup();
+        final Random random;
+        final double biasX, biasY, biasZ;
+        double lean, roll, now = 1;
+        /** Shaking, in m/s2 and radians a second. */
+        double shake = 0.03, twist = 0.003;
+        boolean gyro = true, covered, tilted;
+        double lit = -1;
+
+        Phone(int seed, double lean) {
+            random = new Random(seed);
+            this.lean = lean;
+            biasX = random.nextGaussian() * 0.006;
+            biasY = random.nextGaussian() * 0.006;
+            biasZ = random.nextGaussian() * 0.006;
         }
-        return -1;
+
+        private double noise(double much) { return random.nextGaussian() * much; }
+
+        /** @param up how fast it speeds up in the room, up and towards the viewer */
+        void step(double newLean, double newRoll, double up, double towards) {
+            now += STEP;
+            long t = (long) (now * 1e9);
+            double wx = Math.toRadians(newLean - lean) / STEP, wy = Math.toRadians(newRoll - roll) / STEP;
+            lean = newLean;
+            roll = newRoll;
+            if (gyro) pickup.turned((float) (wx + biasX + noise(twist)), (float) (wy + biasY + noise(twist)), (float) (biasZ + noise(twist)), t);
+            double a = Math.toRadians(lean), r = Math.toRadians(roll), g = 9.807 + up;
+            double x = -Math.sin(r) * Math.cos(a) * g, y = Math.sin(a) * g + Math.cos(a) * towards, z = Math.cos(r) * Math.cos(a) * g - Math.sin(a) * towards;
+            boolean on = pickup.moved((float) (x + noise(shake)), (float) (y + noise(shake)), (float) (z + noise(shake)), t, tilted, true, covered);
+            if (on && lit < 0) lit = now;
+        }
+
+        Phone stay(double seconds) {
+            double from = lean, side = roll;
+            for (double t = 0; t < seconds; t += STEP) step(from, side, 0, 0);
+            return this;
+        }
+
+        /** Smoothly, as arms move, by so many metres. */
+        Phone go(double to, double toRoll, double seconds, double metres) {
+            double from = lean, side = roll;
+            for (double t = STEP; t <= seconds + 1e-9; t += STEP) {
+                double s = Math.min(1, t / seconds), way = s * s * s * (10 + s * (-15 + 6 * s)), push = 60 * s * (1 - s) * (1 - 2 * s) * metres / seconds / seconds;
+                step(from + (to - from) * way, side + (toRoll - side) * way, push, push / 2);
+            }
+            return this;
+        }
+
+        /** To and fro. */
+        Phone shaken(double seconds, double times, double much, double degrees) {
+            double from = lean, side = roll;
+            for (double t = 0; t < seconds; t += STEP) {
+                double s = Math.sin(2 * Math.PI * times * t);
+                step(from + degrees * s, side + degrees / 2 * s, much * s, much * Math.cos(2 * Math.PI * times * t));
+            }
+            step(from, side, 0, 0);
+            return this;
+        }
+
+        /** Speeding up, slowing down or a bend: pushes it, but turns nothing. */
+        Phone pushed(double seconds, double much) {
+            for (double t = 0; t < seconds; t += STEP) step(lean, roll, noise(0.3), much * Math.sin(Math.PI * t / seconds));
+            return this;
+        }
     }
 
-    private static boolean step(Pickup p, double deg, Random r, long now, boolean answered, boolean covered) {
-        if (deg == JOLT) return p.moved(4, 12, 12, now, false, false, answered, covered);
-        double a = Math.toRadians(deg);
-        return p.moved(noise(0, r), noise(9.8 * Math.sin(a), r), noise(9.8 * Math.cos(a), r), now, false, false, answered, covered);
+    interface Story { void play(Phone p, Random r); }
+
+    private static void check(String what, double from, boolean lights, Story story) {
+        int right = 0, all = 200;
+        double late = 0;
+        for (int i = 0; i < all; i++) {
+            Phone p = new Phone(i, from);
+            p.stay(3);
+            boolean early = p.lit >= 0;
+            story.play(p, new Random(i * 31L + 7));
+            double end = p.now;
+            if (lights) p.stay(1);
+            if (!early && lights == p.lit >= 0) right++;
+            if (p.lit >= 0) late += p.lit - end;
+        }
+        boolean ok = right >= all * (lights ? 0.99 : 1);
+        if (!ok) wrong++;
+        System.out.printf("%s %s: %s %.1f %%%s%n", ok ? "ok   " : "WRONG", what, lights ? "lights" : "stays dark", 100.0 * right / all,
+                lights ? String.format(", %.0f ms after the hand stops", 1000 * late / Math.max(1, right)) : "");
     }
 
-    private static float noise(double v, Random r) { return (float) (v + r.nextGaussian() * 0.2); }
+    private static double some(Random r, double from, double to) { return from + (to - from) * r.nextDouble(); }
 
-    private static double[] go(double from, double to, int steps, int stay) {
-        steps *= 2; // given in 80 ms
-        stay *= 2;
-        double[] all = new double[steps + stay];
-        for (int i = 0; i < all.length; i++) all[i] = i < steps ? from + (to - from) * i / steps : to;
-        return all;
+    /** To where someone reads it, in a time people take, by the way an arm goes. */
+    private static void lift(Phone p, Random r) {
+        p.twist = 0.03;
+        p.shake = 0.15;
+        p.go(some(r, 32, 65), some(r, -15, 15), some(r, 0.5, 4), some(r, 0.1, 0.4));
     }
 
-    private static double[] join(double[]... parts) { return Arrays.stream(parts).flatMapToDouble(Arrays::stream).toArray(); }
-
-    private static void check(String what, boolean lights, long ms) {
-        boolean right = lights == ms >= 0;
-        if (!right) wrong++;
-        System.out.println((right ? "ok     " : "WRONG  ") + what + ": " + (ms < 0 ? "stays dark" : "lights after " + ms + " ms"));
+    private static void car(Phone p) {
+        p.shake = 0.6;
+        p.twist = 0.04;
     }
 
     public static void main(String[] x) {
-        check("table to 30 degrees", true, run(1, false, go(0, 30, 6, 12)));
-        check("table to 45 degrees", true, run(1, false, go(0, 45, 6, 12)));
-        check("table to 60, fast", true, run(1, false, go(0, 60, 3, 12)));
-        check("table to 40, slowly", true, run(1, false, go(2, 40, 18, 12)));
-        check("table to 45, distance sensor silent", true, run(99, false, go(0, 45, 6, 12)));
-        check("hanging at the side, then raised", true, run(1, false, go(-80, 50, 8, 12)));
-        check("lying on its face, then raised", true, run(1, false, go(178, 50, 8, 12)));
-        double[] jolted = go(0, 45, 6, 12);
-        jolted[7] = JOLT;
-        check("table to 45, with a jolt on the way", true, run(1, false, jolted));
-        check("put down", false, run(1, false, go(45, 0, 6, 30)));
-        check("lowered to the side", false, run(1, false, go(45, -80, 8, 30)));
-        check("held still in the hand", false, run(1, false, go(45, 45, 1, 60)));
-        check("in the hand, moving a little", false, run(1, false, join(go(40, 60, 8, 8), go(60, 35, 8, 8), go(35, 50, 8, 20))));
-        check("lifted while covered", false, run(1, true, go(0, 45, 6, 30)));
-        check("walking, upright in a pocket", false, run(4, true, join(go(95, 74, 6, 6), go(74, 100, 6, 6), go(100, 70, 6, 6), go(70, 95, 6, 20))));
-        check("table to pocket, upside down", false, run(1, true, go(0, -85, 6, 30)));
-        check("nudged on the table", false, run(1, false, join(go(0, 9, 3, 3), go(9, 0, 3, 20))));
+        check("picked up from a table", 0, true, PickupTest::lift);
+        check("picked up from a cushion", 15, true, (p, r) -> { p.go(some(r, 5, 18), some(r, -10, 10), 1, 0).stay(3); lift(p, r); });
+        check("picked up lying on its face", 178, true, PickupTest::lift);
+        check("raised from hanging down", -75, true, PickupTest::lift);
+        check("raised while walking", -75, true, (p, r) -> { p.shake = 1; p.twist = 0.1; p.shaken(3, 1, 1.5, 8); lift(p, r); });
+        check("pulled out, upright", 95, true, PickupTest::lift);
+        check("picked up in a moving car", 12, true, (p, r) -> { car(p); p.stay(8); p.go(some(r, 42, 65), some(r, -15, 15), some(r, 0.5, 4), 0.3); p.shake = 0.5; });
+        check("without a gyroscope", 0, true, (p, r) -> { p.gyro = false; p.stay(1); p.go(some(r, 40, 65), 0, some(r, 0.5, 3), 0.2); });
+        check("from a stand, after a hand was felt", 70, true, (p, r) -> { p.pickup.mark(); p.twist = 0.03; p.shake = 0.15; p.go(some(r, 35, 50), 0, some(r, 0.5, 3), 0.2); });
+        check("tilt sensor woke it, already up", 45, true, (p, r) -> { p.tilted = true; p.twist = 0.03; });
+
+        check("lying on a table", 0, false, (p, r) -> p.stay(20));
+        check("nudged on a table", 0, false, (p, r) -> p.shaken(1, 2, 2, 6).stay(1));
+        check("shaken on the table", 2, false, (p, r) -> p.shaken(some(r, 0.5, 3), some(r, 2, 6), some(r, 4, 14), some(r, 2, 9)).stay(2));
+        check("carried off flat", 0, false, (p, r) -> p.go(some(r, 0, 12), some(r, -8, 8), 1, 0.4).stay(2));
+        check("put down", 45, false, (p, r) -> p.go(0, 0, some(r, 0.5, 2), 0.3).stay(2));
+        check("lowered to the side", 45, false, (p, r) -> p.go(-75, 0, some(r, 0.5, 2), 0.3).stay(2));
+        check("held in the hand, moving a little", 45, false, (p, r) -> { p.twist = 0.05; p.shaken(6, 0.4, 0.5, 12); });
+        check("lifted while covered", 0, false, (p, r) -> { p.covered = true; lift(p, r); p.stay(2); });
+        check("put upright into a pocket", 0, false, (p, r) -> { p.go(some(r, 40, 60), 0, 0.3, 0.1); p.covered = true; p.lit = -1; p.go(95, 0, some(r, 0.4, 1), 0.3).stay(2); });
+        check("walking, hanging from the hand", -75, false, (p, r) -> { p.shake = 1; p.twist = 0.15; p.shaken(8, 1, 3, 25); });
+        check("walking, upright in a pocket", 95, false, (p, r) -> { p.covered = true; p.shake = 1.5; p.shaken(6, 1, 3, 18); });
+        for (int lies : new int[]{0, 8, 14, 20, 75, 86}) {
+            check("car braking hard, phone at " + lies, lies, false, (p, r) -> { car(p); p.stay(4); p.pushed(some(r, 1, 4), some(r, -7, 7)).stay(3); });
+            check("pothole or puddle, phone at " + lies, lies, false, (p, r) -> { car(p); p.stay(4); p.shaken(some(r, 0.2, 0.8), some(r, 1.5, 5), some(r, 5, 18), some(r, 1, 9)).stay(3); });
+        }
         System.out.println(wrong == 0 ? "all right" : wrong + " wrong");
         System.exit(wrong);
     }

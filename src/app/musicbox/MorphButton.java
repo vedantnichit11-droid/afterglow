@@ -14,8 +14,6 @@ import android.widget.ImageView;
 final class MorphButton extends ImageButton {
     static final int PILLS = 0, ICONS = 1, SCALLOP = 2;
     static final String[] NAMES = {"Pills", "Just icons", "Scallop"};
-    /** Light of the whole screen compared with the first one, measured over six albums. */
-    static final float[] LIGHT = {1, 0.84f, 0.9f};
 
     /** What a press changes: the corners, in dp, the waves of a scallop, or the button's size. */
     static final int CORNER = 0, WAVES = 1, SIZE = 2;
