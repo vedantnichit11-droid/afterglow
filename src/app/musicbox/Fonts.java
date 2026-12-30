@@ -7,7 +7,7 @@ import java.util.HashMap;
 import java.util.Map;
 
 /**
- * Google Sans Flex for words and two of the clocks, and a font each for the others. Characters they
+ * Google Sans Flex for words and three of the clocks, and a font each for the others. Characters they
  * lack, such as Hindi, fall back to the phone's own font.
  */
 final class Fonts {

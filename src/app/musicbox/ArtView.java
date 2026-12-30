@@ -32,15 +32,18 @@ final class ArtView extends FrameLayout {
         void pulled(float share);
     }
 
-    /** How long the place stays empty when no new song turns up, as at the end of a list. */
-    private static final long GIVE_UP_MS = 700;
-    /** An empty case can wait until the new cover has loaded. Its old disc coming back first would look broken. */
-    private static final long DISC_GIVE_UP_MS = 1_600;
+    /**
+     * How long the place stays empty when no new song turns up, as at the end of a list. The last cover coming back
+     * while the next one is still loading looks as if the swipe had failed.
+     */
+    private static final long GIVE_UP_MS = 1_600;
+    /** With word that the next song is on its way, but not here yet. */
+    private static final long LOADING_MS = 4_000;
     /** The longest and shortest way out. In between, the finger's own speed decides. */
     private static final long LEAVE_MS = 240, DISC_LEAVE_MS = 320, FASTEST_MS = 150;
     /** Time for the first picture of a new song, which takes longer than the others. */
     private static final long SETTLE_MS = 50;
-    private static final int FLICK_DP = 500, FLICK_LEAST_DP = 24;
+    private static final int FLICK_DP = 500, FLICK_LEAST_DP = 24, AGAIN_DP = 40, BACK_DP = 300;
     private static final int UNDECIDED = 0, SIDEWAYS = 1, UPRIGHT = 2;
 
     private final Gestures gestures;
@@ -52,11 +55,11 @@ final class ArtView extends FrameLayout {
     private float out, follow;
     private boolean discOnly;
 
-    private float shift, grabbed, downX, startX, x, flick;
+    private float shift, grabbed, downX, downY, startX, x, flick;
     private int way;
     /** Waiting for the next song after a skip, and what has happened so far. */
     private boolean away, gone, arrived;
-    private boolean turning, ignoring;
+    private boolean turning, ignoring, again;
     private ValueAnimator slider;
     private final Runnable giveUp = () -> comeBack(false);
 
@@ -127,10 +130,15 @@ final class ArtView extends FrameLayout {
             if (!ignoring && slider != null) slider.cancel();
             grabbed = shift;
             downX = startX = e.getX();
+            downY = e.getY();
+            again = away && !turning;
             way = UNDECIDED;
             flick = 0;
         }
-        if (ignoring) return true;
+        if (ignoring) {
+            if (action == MotionEvent.ACTION_UP && again) skipAgain(e.getX() - downX, e.getY() - downY);
+            return true;
+        }
         x = e.getX();
         touch.onTouchEvent(e);
         if (action == MotionEvent.ACTION_UP) release();
@@ -138,9 +146,21 @@ final class ArtView extends FrameLayout {
         return true;
     }
 
+    /** Several songs on in a row, faster than the covers can follow. */
+    private void skipAgain(float dx, float dy) {
+        if (Math.abs(dx) < AGAIN_DP * d || Math.abs(dx) < Math.abs(dy)) return;
+        performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK);
+        if (away) {
+            removeCallbacks(giveUp);
+            postDelayed(giveUp, GIVE_UP_MS);
+        }
+        gestures.swiped(dx < 0);
+    }
+
     private void release() {
         float went = x - startX;
-        boolean backwards = flick * went < 0 && Math.abs(flick) > 100 * d;
+        // A finger often twitches back a little as it leaves.
+        boolean backwards = flick * went < 0 && Math.abs(flick) > BACK_DP * d;
         boolean flicked = Math.abs(flick) > FLICK_DP * d && Math.abs(x - downX) > FLICK_LEAST_DP * d;
         if (way == SIDEWAYS && !backwards && (Math.abs(went) > enough || flicked)) {
             performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK);
@@ -155,7 +175,7 @@ final class ArtView extends FrameLayout {
     private void skip(boolean toNext) {
         away = true;
         gone = arrived = false;
-        postDelayed(giveUp, discOnly ? DISC_GIVE_UP_MS : GIVE_UP_MS);
+        postDelayed(giveUp, GIVE_UP_MS);
         float to = toNext ? -out : out, way = Math.max(1, Math.abs(to - shift));
         // Goes on at the speed the finger had, and only gets faster. Starting from a standstill is felt as a jerk.
         float speed = flick * (to - shift) > 0 ? Math.abs(flick) * follow / 1000 : 0;
@@ -174,6 +194,16 @@ final class ArtView extends FrameLayout {
 
     /** Gone after a swipe, so what changes now isn't seen. */
     boolean isOutOfSight() { return away && gone && !discOnly; }
+
+    /** Waiting for the next song after a swipe. */
+    boolean isAway() { return away; }
+
+    /** The next song is known, or the player is still fetching it: worth waiting for. */
+    void keepWaiting() {
+        if (!away || arrived) return;
+        removeCallbacks(giveUp);
+        postDelayed(giveUp, LOADING_MS);
+    }
 
     /** The next song is here. Does nothing unless a swipe asked for it, and says so. */
     boolean arrive() {

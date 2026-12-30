@@ -15,13 +15,15 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.function.Consumer;
 
-/** A quiet row under the date: one small icon for each app with something new. Never what it says. */
+/** A quiet row under the date: one small icon for each app with something new, or a new Afterglow. Never what it says. */
 final class MessageIcons extends LinearLayout {
     /** An app's newest notification. */
     static final class Message {
         /** The app, the same for all its notifications. */
         final String app;
-        final String label, key;
+        /** For those who can't see the icon. */
+        final String label;
+        final String key;
         final Drawable icon;
         final PendingIntent open;
         /** Goes away once opened. */
@@ -80,7 +82,7 @@ final class MessageIcons extends LinearLayout {
             i.setImageDrawable(list.get(n).icon);
             i.setPadding(dp((TAP_WIDTH_DP - ICON_DP) / 2), dp((HEIGHT_DP - ICON_DP) / 2),
                     dp((TAP_WIDTH_DP - ICON_DP) / 2), dp((HEIGHT_DP - ICON_DP) / 2));
-            i.setContentDescription("New from " + list.get(n).label);
+            i.setContentDescription(list.get(n).label);
             i.setOnClickListener(v -> { if (at < messages.size()) opener.accept(messages.get(at)); });
             addView(i, new LayoutParams(dp(TAP_WIDTH_DP), dp(HEIGHT_DP)));
             if (before != null && !before.contains(apps.get(n))) fadeIn(i);

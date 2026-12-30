@@ -20,11 +20,11 @@
 - **Six covers.** One is a CD that spins, another a CD case that catches the light.
 - **Lyrics.** Tap the cover to turn it over. Many songs light up word by word.
 - **Simple to use.** Swipe to skip, slide for brightness and volume, or just pick up your phone.
-- **Private.** No ads, no account, no tracking.
+- **Private.** No ads, no account, nothing about you or what you play is collected. There's one anonymous [count](#privacy), and you can turn it off.
 
 The rest is more fun to find yourself. Play something, press the power button, and look around. And yes, the hat and the snow come by themselves with a Christmas song.
 
-<p align="center"><img src="docs/clocks.png" alt="Six of the clocks: Stacked, Elegant, Half words, Tower, Numerals and Neon"></p>
+<p align="center"><img src="docs/clocks.png" alt="The eight clocks: Stacked, Tower, Numerals, Neon, Slender, Light, Straight and One bit"></p>
 
 ## Install
 
@@ -50,7 +50,7 @@ If Android says the notification setting is restricted, open **Settings → Apps
 
 ## Update
 
-From 3.11 on, open Afterglow and tap **See** when a new version is there. You can also look for one under **Settings → Check for updates**. Your settings stay as they are.
+From 3.11 on, open Afterglow and tap **See** when a new version is there. A small icon on the black screen tells you about it. You can also look for one under **Settings → Check for updates**. Your settings stay as they are.
 
 On 3.10 or older, download the APK above once more and install it over the old one.
 
@@ -67,6 +67,7 @@ Play a song and press the power button. Your music shows on a black screen.
 | Slide up or down on the right | Volume |
 | Pull down with two fingers | The screen goes black. Touch it to bring your music back |
 | Tap the cover | Lyrics, in Cover style with Lyrics turned on |
+| Pick up your phone | Your music shows, also a paused song, with **Lift to show** turned on |
 | Drag the lyrics | Read ahead or back. After a few seconds they return to the song |
 
 ### Make it yours
@@ -78,9 +79,9 @@ Open Afterglow. It has four tabs, and most changes show in the preview at the to
   - **Glass edge** shines once for each new song.
   - **CD case** stays where it is when you swipe. Only the disc slides out, and the next one slides in. Its shiny lid mirrors a window, which moves along with the disc.
   - **CDs have a past.** Scratches show where the light falls on them, the booklet sits a little crooked, and the print isn't quite centred. Each album has its own marks and keeps them.
-- **Clock:** seven clocks or none, and small icons for new messages, never what they say.
+- **Clock:** eight clocks or none, and small icons for new messages, never what they say.
 - **Controls:** the progress bar and its size (Slim, Normal or Bold), the song times (Time left, Full length or Hidden), and the buttons.
-- **Settings:** brightness, battery, the app's theme, Lift to show, updates, and a quick button to turn Afterglow on and off next to Wi-Fi and the torch.
+- **Settings:** brightness, battery, the app's theme, Lift to show, updates, the live count, and a quick button to turn Afterglow on and off next to Wi-Fi and the torch.
 
 And play a Christmas song some time. Just try it.
 
@@ -98,12 +99,21 @@ The lit screen is what uses power. These come from short test runs with music pl
 
 To save the most, set **Settings → Auto off** to **Each song, 20 s**. It shows each new song for a moment, then goes dark.
 
+When the battery runs low, Afterglow helps:
+
+- **Under 30%,** a line below your music offers to save. Tap it, and each song shows for 20 seconds until you charge.
+- **Under 10%,** it saves by itself. You can turn that off with **Settings → Save when low**.
+
+If Lift to show stops working after a while, your phone may be putting Afterglow to sleep. Open the phone's own **Settings → Apps → Afterglow → Battery** and choose **Unrestricted**.
+
 ## Privacy
 
-- Afterglow goes online for two things only:
+- Afterglow goes online for three things only:
   - **Lyrics,** only once you turn the cover over to them. It then sends the song's title, artist, album and length to [lrclib.net](https://lrclib.net).
-  - **Updates,** at most once a day by itself, when you open its settings. It asks GitHub for the newest version and sends nothing about you or your music.
-- It never reads what your notifications say, and it doesn't collect anything about you.
+  - **Updates,** at most once a day by itself, or when you ask. It asks GitHub for the newest version and sends nothing about you or your music.
+  - **Live count,** so I can see how many people have Afterglow on. While the music box is showing, at most every 10 minutes, it sends the app's version and whether it's the first time that day. There is no ID, no name and no song in it. The app tells you about it before it starts, and you can turn it off under **Settings → Live count**.
+- The counter runs on Cloudflare, which sees your internet address, as every website does. It is only used to stop someone from faking the numbers, and I don't save it. Only totals are kept. The code is in [`counter`](counter).
+- Afterglow never reads what your notifications say.
 
 ## Build it yourself
 
@@ -124,7 +134,7 @@ The first build makes a debug key for you. A copy you build yourself installs ne
 
 ## Credits
 
-- [Google Sans Flex](https://github.com/googlefonts/googlesans-flex), [Instrument Serif](https://github.com/Instrument/instrument-serif), [Anton](https://github.com/googlefonts/AntonFont), Monoton and [Imbue](https://github.com/Etcetera-Type-Co/Imbue), under the SIL Open Font License. The last four are changed: cut down to the characters the clocks use.
+- [Google Sans Flex](https://github.com/googlefonts/googlesans-flex), [Inter](https://github.com/rsms/inter), [Anton](https://github.com/googlefonts/AntonFont), Monoton and [Imbue](https://github.com/Etcetera-Type-Co/Imbue), under the SIL Open Font License. The last four are changed: cut down to the characters the clocks use.
 - [Material Color Utilities](https://github.com/material-foundation/material-color-utilities) by Google, under the Apache License 2.0 (`src/hct`, `src/palettes`, `src/utils`).
 - Lyrics from [LRCLIB](https://lrclib.net).
 

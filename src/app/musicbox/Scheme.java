@@ -65,9 +65,11 @@ final class Scheme {
 
     static Scheme mix(Scheme a, Scheme b, float f) {
         int[] x = a.all(), y = b.all();
-        for (int i = 0; i < x.length; i++) x[i] = (int) MIX.evaluate(f, x[i], y[i]);
+        for (int i = 0; i < x.length; i++) x[i] = mix(x[i], y[i], f);
         return new Scheme(x);
     }
+
+    static int mix(int a, int b, float f) { return (int) MIX.evaluate(f, a, b); }
 
     static int alpha(int c, int alpha) { return (c & 0x00FFFFFF) | alpha << 24; }
 }

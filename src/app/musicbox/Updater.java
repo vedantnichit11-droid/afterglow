@@ -10,6 +10,7 @@ import android.content.pm.PackageInstaller;
 import android.content.pm.PackageManager;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.util.Log;
 
 import org.json.JSONArray;
@@ -31,14 +32,14 @@ import java.util.Arrays;
 
 /**
  * Finds newer versions on GitHub and hands them to Android to install. Android asks the user first, and only takes a
- * file signed with the same key as the app itself. All of this happens only while the app's own screen is open, and
- * everything but the downloading on the main thread.
+ * file signed with the same key as the app itself. The box looks for them too, but only the app's own screen installs
+ * them. Everything but the downloading happens on the main thread.
  */
 final class Updater {
     private static final String TAG = "Afterglow", HOME = "vedantnichit11-droid/afterglow", FILE = "Afterglow.apk",
             LATEST = "https://api.github.com/repos/" + HOME + "/releases/latest",
             DOWNLOADS = "https://github.com/" + HOME + "/releases/download/";
-    private static final long DAY_MS = 24 * 60 * 60_000L, REOPEN_WITHIN_MS = 5 * 60_000L;
+    private static final long HOUR_MS = 60 * 60_000L, DAY_MS = 24 * HOUR_MS, REOPEN_WITHIN_MS = 5 * 60_000L;
     private static final int MAX_NOTES = 1 << 20, MAX_FILE = 30 << 20;
 
     static final int IDLE = 0, LOOKING = 1, LOADING = 2, INSTALLING = 3;
@@ -78,15 +79,40 @@ final class Updater {
 
     // ---- looking ----
 
-    /** Shows what was found before, and looks again once a day. */
-    static void lookDaily(Context c) {
-        if (state != IDLE) return;
+    /** Whether what GitHub said last time was read since the app started, and when it was asked last, answer or not. */
+    private static boolean remembered;
+    private static long triedAt = -HOUR_MS;
+
+    /** For the box, which opens all the time. The user hears about a new version there once. */
+    static void lookQuietly(Context c) {
+        remember(c);
+        long now = SystemClock.elapsedRealtime();
+        if (now - triedAt < HOUR_MS) return; // offline, probably
+        triedAt = now;
+        lookDaily(c);
+    }
+
+    /** The version the user hasn't heard of yet, or null. */
+    static String unheard(Context c) {
+        remember(c);
+        return newer == null || newer.version.equals(Prefs.updateSeen(c)) || !isPossible(c) ? null : newer.version;
+    }
+
+    private static void remember(Context c) {
+        if (remembered) return;
+        remembered = true;
         try {
             String known = Prefs.release(c);
             if (known != null) newer = ifNewer(c, read(known));
         } catch (JSONException | IOException e) {
             newer = null;
         }
+    }
+
+    /** Shows what was found before, and looks again once a day. */
+    static void lookDaily(Context c) {
+        if (state != IDLE) return;
+        remember(c);
         if (Math.abs(System.currentTimeMillis() - Prefs.lookedAt(c)) > DAY_MS) look(c, false);
     }
 
@@ -104,6 +130,7 @@ final class Updater {
                     newer = ifNewer(c, latest);
                     Log.i(TAG, "newest version is " + latest.version);
                     change(IDLE, asked && newer == null ? "You have the newest version" : null);
+                    BoxActivity.messagesChanged();
                 });
             } catch (IOException | JSONException | RuntimeException e) {
                 Log.w(TAG, "could not look for updates: " + e);

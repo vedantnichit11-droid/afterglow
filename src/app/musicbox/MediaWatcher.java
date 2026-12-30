@@ -58,9 +58,16 @@ public class MediaWatcher extends NotificationListenerService {
 
     private final BroadcastReceiver screen = new BroadcastReceiver() {
         @Override public void onReceive(Context c, Intent i) {
+            if (Intent.ACTION_POWER_CONNECTED.equals(i.getAction())) {
+                Prefs.charged(c); // the box may stay closed the whole time
+                return;
+            }
             checkScreen();
             if (Intent.ACTION_USER_PRESENT.equals(i.getAction())
-                    && !getSystemService(KeyguardManager.class).isKeyguardLocked()) BoxActivity.unlocked();
+                    && !getSystemService(KeyguardManager.class).isKeyguardLocked()) {
+                kept = null;
+                BoxActivity.unlocked();
+            }
         }
     };
 
@@ -80,7 +87,7 @@ public class MediaWatcher extends NotificationListenerService {
             onScreenOff();
         } else {
             stopAwaitingSong();
-            lift.stop();
+            stopAwaitingLift();
             if (!waiting) return;
             // Someone turned the screen on before the box was lit: leave them alone.
             stopWaiting();
@@ -106,6 +113,7 @@ public class MediaWatcher extends NotificationListenerService {
                 Log.i(TAG, "phone did not lock in time, box not shown");
                 stopWaiting();
                 BoxActivity.close();
+                if (asleep) awaitLift();
             }
         }
     };
@@ -127,12 +135,86 @@ public class MediaWatcher extends NotificationListenerService {
     private Lift lift;
 
     private void awaitLift() {
-        if (Prefs.is(this, Prefs.LIFT) && Prefs.is(this, Prefs.ENABLED) && current(this) != null) lift.start();
+        if (!Prefs.is(this, Prefs.LIFT) || !Prefs.is(this, Prefs.ENABLED)) return;
+        followMusic();
+        if (current(this) != null) lift.start();
+    }
+
+    private void stopAwaitingLift() {
+        lift.stop();
+        unfollowMusic();
+    }
+
+    /** Everything that can play, while waiting for a lift: music may stop, and start again much later. */
+    private final List<MediaController> players = new ArrayList<>();
+    private boolean following;
+
+    private final MediaController.Callback music = new MediaController.Callback() {
+        @Override public void onPlaybackStateChanged(PlaybackState s) { if (isPlaying(s)) musicPlays(); }
+    };
+
+    private final MediaSessionManager.OnActiveSessionsChangedListener sessionsChanged = all -> {
+        for (MediaController m : players) m.unregisterCallback(music);
+        players.clear();
+        if (all == null) return;
+        for (MediaController m : all) {
+            players.add(m);
+            m.registerCallback(music, handler);
+        }
+        if (playing(this) != null) musicPlays();
+    };
+
+    private void musicPlays() {
+        if (!following || waiting) return;
+        if (lift.isWaiting()) lift.musicPlays();
+        else lift.start();
+    }
+
+    private void followMusic() {
+        if (following) return;
+        try {
+            getSystemService(MediaSessionManager.class).addOnActiveSessionsChangedListener(sessionsChanged, component(this), handler);
+        } catch (SecurityException e) {
+            return; // no access any more
+        }
+        following = true;
+        for (MediaController m : sessions(this)) {
+            players.add(m);
+            m.registerCallback(music, handler);
+        }
+    }
+
+    private void unfollowMusic() {
+        if (!following) return;
+        following = false;
+        getSystemService(MediaSessionManager.class).removeOnActiveSessionsChangedListener(sessionsChanged);
+        for (MediaController m : players) m.unregisterCallback(music);
+        players.clear();
+    }
+
+    /** The box is getting ready in the dark, because the phone is probably being picked up. */
+    private boolean preparing;
+
+    private void prepareBox() {
+        if (!asleep || waiting || !mayShow() || current(this) == null) return;
+        KeyguardManager km = getSystemService(KeyguardManager.class);
+        if (!km.isKeyguardLocked() && km.isKeyguardSecure()) return;
+        preparing = waiting = true;
+        openBox();
+    }
+
+    private void putBoxAway() {
+        if (!preparing) return;
+        Log.i(TAG, "not picked up after all");
+        stopWaiting();
+        BoxActivity.putAway();
     }
 
     private void onLifted() {
-        if (!Prefs.is(this, Prefs.LIFT) || current(this) == null) {
-            lift.stop(); // the music is over
+        if (!Prefs.is(this, Prefs.LIFT)) {
+            stopAwaitingLift();
+        } else if (current(this) == null) {
+            Log.i(TAG, "nothing to show"); // but there may be again
         } else if (asleep) {
             lightBox();
         } else {
@@ -144,27 +226,34 @@ public class MediaWatcher extends NotificationListenerService {
     static void boxWentDark() { if (instance != null && instance.registered) instance.awaitLift(); }
 
     /** The box is back, or gone for good. */
-    static void boxIsNotDark() { if (instance != null && instance.registered) instance.lift.stop(); }
+    static void boxIsNotDark() { if (instance != null && instance.registered) instance.stopAwaitingLift(); }
+
+    private boolean mayShow() {
+        if (!Prefs.is(this, Prefs.ENABLED) || !Settings.canDrawOverlays(this)) return false;
+        if (Prefs.is(this, Prefs.CHARGING_ONLY) && !isPluggedIn()) return false;
+        // Ringing or in a call: a lit box would be in the way, or against someone's face.
+        return getSystemService(AudioManager.class).getMode() == AudioManager.MODE_NORMAL;
+    }
 
     private void lightBox() {
-        if (!Prefs.is(this, Prefs.ENABLED) || !Settings.canDrawOverlays(this)) return;
-        if (Prefs.is(this, Prefs.CHARGING_ONLY) && !isPluggedIn()) return;
-        // Ringing or in a call: a lit box would be in the way, or against someone's face.
-        if (getSystemService(AudioManager.class).getMode() != AudioManager.MODE_NORMAL) return;
+        if (!mayShow()) return;
         if (current(this) == null) {
             Log.i(TAG, "no music notification, staying away");
+            if (asleep && !following) awaitLift(); // it may begin while the phone sleeps
             return;
         }
         screenOffAt = SystemClock.elapsedRealtime();
+        boolean ready = preparing;
+        preparing = false;
         waiting = true;
         cpu.acquire(LOCK_WAIT_MS + 2_000);
         stopAwaitingSong();
-        lift.stop();
+        stopAwaitingLift();
         // Open the box while the screen is dark, so the lock screen never shows before it.
-        Log.i(TAG, "opening box");
-        openBox();
+        Log.i(TAG, ready ? "box is prepared" : "opening box");
+        if (!ready) openBox();
         handler.removeCallbacks(lightWhenReady);
-        handler.postDelayed(lightWhenReady, 40);
+        handler.postDelayed(lightWhenReady, ready ? 0 : 40);
     }
 
     // ---- a look at each new song ----
@@ -269,7 +358,7 @@ public class MediaWatcher extends NotificationListenerService {
     }
 
     private void stopWaiting() {
-        waiting = false;
+        waiting = preparing = false;
         handler.removeCallbacks(lightWhenReady);
         if (cpu != null && cpu.isHeld()) cpu.release();
     }
@@ -280,10 +369,11 @@ public class MediaWatcher extends NotificationListenerService {
         cpu = getSystemService(PowerManager.class)
                 .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Afterglow:lockwait");
         cpu.setReferenceCounted(false);
-        lift = new Lift(this, handler, () -> playing(this) != null, this::onLifted);
+        lift = new Lift(this, handler, () -> playing(this) != null, () -> current(this) != null, this::prepareBox, this::putBoxAway, this::onLifted);
         IntentFilter f = new IntentFilter(Intent.ACTION_SCREEN_OFF);
         f.addAction(Intent.ACTION_SCREEN_ON);
         f.addAction(Intent.ACTION_USER_PRESENT);
+        f.addAction(Intent.ACTION_POWER_CONNECTED);
         // The unlock message comes from the lock screen's own app, which counts as a stranger. Only
         // parts of Android may send any of these.
         registerReceiver(screen, f, Context.RECEIVER_EXPORTED);
@@ -296,6 +386,26 @@ public class MediaWatcher extends NotificationListenerService {
 
     @Override public void onNotificationPosted(StatusBarNotification n) { BoxActivity.messagesChanged(); }
     @Override public void onNotificationRemoved(StatusBarNotification n) { BoxActivity.messagesChanged(); }
+    @Override public void onNotificationRemoved(StatusBarNotification n, RankingMap r, int reason) {
+        onNotificationRemoved(n);
+        if (reason != REASON_APP_CANCEL && reason != REASON_APP_CANCEL_ALL) return; // the user doesn't want it any more
+        if (!registered || !(lift.isWaiting() || BoxActivity.wasShowing())) return;
+        if (!n.getNotification().extras.containsKey(Notification.EXTRA_MEDIA_SESSION)) return;
+        Log.i(TAG, "the player took its notification away, keeping the song");
+        kept = n.getPackageName();
+        keptAt = SystemClock.elapsedRealtime();
+    }
+
+    /**
+     * Spotify takes its notification away a minute after a pause. While the phone just lies there, that doesn't mean
+     * the user is done with the song. Ends once the phone is unlocked.
+     */
+    private static String kept;
+    private static long keptAt;
+
+    private static boolean isKept(String pkg) {
+        return pkg.equals(kept) && SystemClock.elapsedRealtime() - keptAt < Lift.PAUSED_MS;
+    }
     @Override public void onNotificationRankingUpdate(RankingMap r) { BoxActivity.messagesChanged(); }
 
     @Override public void onListenerDisconnected() { shutDown(); }
@@ -309,7 +419,7 @@ public class MediaWatcher extends NotificationListenerService {
         if (registered) {
             stopWaiting();
             stopAwaitingSong();
-            lift.stop();
+            stopAwaitingLift();
             unregisterReceiver(screen);
             getSystemService(DisplayManager.class).unregisterDisplayListener(display);
             registered = false;
@@ -356,7 +466,7 @@ public class MediaWatcher extends NotificationListenerService {
 
     /**
      * The playing song, or else a paused one whose notification is still there. Players keep a song
-     * loaded long after their notification is gone, and by then the user is done with it.
+     * loaded long after their notification is gone, and by then the user is done with it, unless it is {@link #kept}.
      */
     static MediaController current(Context c) {
         MediaController playing = playing(c);
@@ -367,7 +477,7 @@ public class MediaWatcher extends NotificationListenerService {
             if (s == null || song == null || s.getState() == PlaybackState.STATE_NONE) continue;
             if (!TextUtils.isEmpty(song.getText(MediaMetadata.METADATA_KEY_TITLE))
                     || !TextUtils.isEmpty(song.getText(MediaMetadata.METADATA_KEY_DISPLAY_TITLE))) {
-                if (musicNotification(m.getPackageName()) != null) return m;
+                if (musicNotification(m.getPackageName()) != null || isKept(m.getPackageName())) return m;
             }
         }
         return null;
@@ -409,7 +519,7 @@ public class MediaWatcher extends NotificationListenerService {
             for (String app : apps) {
                 StatusBarNotification n = newest.get(app);
                 Notification body = n.getNotification();
-                found.add(new MessageIcons.Message(app, appName(n.getPackageName()), n.getKey(), icon(body),
+                found.add(new MessageIcons.Message(app, "New from " + appName(n.getPackageName()), n.getKey(), icon(body),
                         body.contentIntent, (body.flags & Notification.FLAG_AUTO_CANCEL) != 0));
             }
         } catch (RuntimeException e) {

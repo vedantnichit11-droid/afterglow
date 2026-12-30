@@ -26,8 +26,6 @@ import android.graphics.SweepGradient;
 final class CoverArt {
     static final int ROUND = 0, SCALLOP = 1, SHADOW = 2, GLASS = 3, CD = 4, CASE = 5;
     static final String[] NAMES = {"Rounded", "Soft scallop", "Colour shadow", "Glass edge", "CD", "CD case"};
-    /** Light of the whole screen compared with the first one, measured over six albums. */
-    static final float[] LIGHT = {1, 0.78f, 1.05f, 1.01f, 0.93f, 0.95f};
 
     /** The sizes below are for a cover this wide. */
     private static final float DESIGN = 236;

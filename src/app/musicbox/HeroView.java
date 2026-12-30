@@ -189,4 +189,7 @@ final class HeroView extends ViewGroup implements BoxView.Controls {
     }
 
     private int dp(float v) { return Math.round(v * getResources().getDisplayMetrics().density); }
+
+    /** Nobody touches the screen: the wave and the cover go on, but at a pace that costs less. */
+    void setSlow(boolean on) { box.setSlow(on); }
 }

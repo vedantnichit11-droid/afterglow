@@ -55,6 +55,20 @@ public class MainActivity extends Activity {
             handler.postDelayed(this, 1_000);
         }
     };
+    private static final long SETTLE_AFTER_MS = 10_000;
+    private final Runnable settle = () -> this.hero.setSlow(true);
+
+    @Override public void onUserInteraction() {
+        super.onUserInteraction();
+        liven();
+    }
+
+    private void liven() {
+        handler.removeCallbacks(settle);
+        hero.setSlow(Prefs.is(this, Prefs.SAVER));
+        handler.postDelayed(settle, SETTLE_AFTER_MS);
+    }
+
     private MediaController watched;
     /** Whether the song that is shown came with its own cover. */
     private boolean sure;
@@ -85,7 +99,7 @@ public class MainActivity extends Activity {
     private TextView[] styles;
     private CoverView[] samples;
     private Bitmap lastCover, sampled;
-    private TextView coverLight, clockLight;
+    private TextView coverLight;
     private LinearLayout facePicker;
     private M3Switch enabled;
     private Tile quick, lyrics, messages, animation, barColour;
@@ -187,6 +201,9 @@ public class MainActivity extends Activity {
         add(settings, pair(offTimer(), toggle(R.drawable.ic_leaf, "Energy saver", "Slower and dimmer", Prefs.SAVER)), 6);
         add(settings, pair(toggle(R.drawable.ic_bright, "Auto dim", "After 10 seconds", Prefs.DIM),
                 toggle(R.drawable.ic_bolt, "Charging only", "Dark if unplugged", Prefs.CHARGING_ONLY)), 6);
+        Tile low = toggle(R.drawable.ic_leaf, "Save when low", "Energy saver on under 10%", Prefs.LOW_SAVER);
+        low.view.setMinimumHeight(dp(64));
+        add(settings, low.view, 6);
         add(settings, heading("Theme"), 16);
         add(settings, themePicker(), 6);
         add(settings, heading("More"), 16);
@@ -197,6 +214,9 @@ public class MainActivity extends Activity {
             quick.view.setMinimumHeight(dp(64));
             add(settings, quick.view, 6);
         }
+        Tile count = toggle(R.drawable.ic_people, "Live count", "Says that someone is listening, never who", Prefs.COUNT);
+        count.view.setMinimumHeight(dp(64));
+        add(settings, count.view, 6);
 
         privacy = text("", 13, Fonts.REGULAR, ui.quiet);
         privacy.setGravity(Gravity.CENTER);
@@ -237,6 +257,7 @@ public class MainActivity extends Activity {
         super.onResume();
         refresh();
         handler.post(follow);
+        liven();
         if (Updater.isPossible(this)) {
             Updater.listener = this::showUpdates;
             Updater.lookDaily(this);
@@ -246,6 +267,7 @@ public class MainActivity extends Activity {
 
     @Override protected void onPause() {
         handler.removeCallbacks(follow);
+        handler.removeCallbacks(settle);
         watch(null);
         Updater.listener = null;
         super.onPause();
@@ -270,7 +292,9 @@ public class MainActivity extends Activity {
                 + "It only does this while lyrics are showing."
                 : "While lyrics are off, what you play stays on your phone."
                 : tab == CLOCK && MessageIcons.wanted(this)
-                ? "Message icons only look at which app a notification is from, not what it says." : "";
+                ? "Message icons only look at which app a notification is from, not what it says."
+                : tab == SETTINGS ? "Live count tells Afterglow's maker how many people have it on right now. It sends the "
+                + "app's version and whether it's the first time today, nothing about you or your music." : "";
         privacy.setText(words);
         privacy.setVisibility(words.isEmpty() ? View.GONE : View.VISIBLE);
     }
@@ -300,7 +324,7 @@ public class MainActivity extends Activity {
         if (!Prefs.is(this, Prefs.GUIDE_SEEN)) {
             Prefs.setNewsSeen(this, Updater.self(this).getLongVersionCode()); // all of it is new to them
             showGuide();
-        } else if (Prefs.newsSeen(this) < Updater.self(this).getLongVersionCode()) {
+        } else if (Prefs.newsSeen(this) < Updater.self(this).getLongVersionCode() || !Prefs.is(this, Prefs.COUNT_TOLD)) {
             showNews();
         }
     }
@@ -525,29 +549,30 @@ public class MainActivity extends Activity {
         }
     }
 
-    /** No clock, then each clock face, in two rows. */
+    /** No clock, then each clock face, in three rows. */
     private void fillFaces() {
         facePicker.removeAllViews();
-        String[] names = new String[1 + ClockView.NAMES.length];
+        int[] all = ClockView.FACES;
+        String[] names = new String[1 + all.length];
         names[0] = "No clock";
-        System.arraycopy(ClockView.NAMES, 0, names, 1, ClockView.NAMES.length);
-        LinearLayout[] faces = pictures(facePicker, names, "", 4, 84, n -> {
-            if (n > 0) return ClockView.sample(this, n - 1);
+        int picked = 0;
+        for (int n = 1; n < names.length; n++) {
+            names[n] = ClockView.NAMES[all[n - 1]];
+            if (all[n - 1] == Prefs.face(this)) picked = n;
+        }
+        LinearLayout[] faces = pictures(facePicker, names, "", 3, 84, n -> {
+            if (n > 0) return ClockView.sample(this, all[n - 1]);
             TextView off = text("Off", 17, Fonts.MEDIUM, ui.on);
             off.setGravity(Gravity.CENTER);
             return off;
         }, n -> {
             Prefs.set(this, Prefs.CLOCK, n > 0);
-            if (n > 0) Prefs.setFace(this, n - 1);
-            showLight(clockLight, n > 0 ? ClockView.LIGHT[n - 1] : 1);
+            if (n > 0) Prefs.setFace(this, all[n - 1]);
             showMessages();
             hero.rebuildClock();
         });
-        int face = Prefs.is(this, Prefs.CLOCK) ? 1 + Prefs.face(this) : 0;
+        int face = Prefs.is(this, Prefs.CLOCK) ? picked : 0;
         mark(faces, face);
-        clockLight = note();
-        facePicker.addView(clockLight);
-        showLight(clockLight, face > 0 ? ClockView.LIGHT[face - 1] : 1);
     }
 
     /** The covers show the song that is playing. */
@@ -566,7 +591,8 @@ public class MainActivity extends Activity {
             hero.rebuild();
             hero.demo();
         });
-        coverLight = note();
+        coverLight = text("Might use more battery", 13, Fonts.REGULAR, ui.quiet);
+        coverLight.setPadding(dp(6), dp(6), dp(6), 0);
         col.addView(coverLight);
         mark(covers, Prefs.cover(this));
         showSamples(null);
@@ -590,8 +616,8 @@ public class MainActivity extends Activity {
         String[] what = {"", "The edge turns", "", "Light passes over it", "The disc spins", "A new disc for each song"};
         animation.view.setVisibility(CoverArt.isAnimated(cover) ? View.VISIBLE : View.GONE);
         animation.show(on, on ? what[cover] : "Off");
-        // Moving all the time costs more than what a smaller cover saves in light.
-        showLight(coverLight, on && CoverArt.isRestless(cover) ? 2 : CoverArt.LIGHT[cover]);
+        // Only for moving all the time: how much light the styles give off hardly differs.
+        coverLight.setVisibility(on && CoverArt.isRestless(cover) ? View.VISIBLE : View.GONE);
     }
 
     /** Players hand over a new copy of the same cover every time, so it is compared first. */
@@ -665,15 +691,11 @@ public class MainActivity extends Activity {
 
     private View buttonPicker() {
         LinearLayout col = column();
-        TextView light = note();
         TextView[] all = new TextView[MorphButton.NAMES.length];
         col.addView(connected(all, MorphButton.NAMES, n -> {
             Prefs.setButtons(this, n);
-            showLight(light, MorphButton.LIGHT[n]);
         }, n -> pickButtons(all, n)));
-        col.addView(light);
         pickButtons(all, Prefs.buttons(this));
-        showLight(light, MorphButton.LIGHT[Prefs.buttons(this)]);
         return col;
     }
 
@@ -681,18 +703,6 @@ public class MainActivity extends Activity {
         LinearLayout col = new LinearLayout(this);
         col.setOrientation(LinearLayout.VERTICAL);
         return col;
-    }
-
-    private TextView note() {
-        TextView t = text("", 13, Fonts.REGULAR, ui.quiet);
-        t.setPadding(dp(6), dp(6), dp(6), 0);
-        return t;
-    }
-
-    /** A screen like this spends its power on light. Differences too small to notice are not worth a word. */
-    private static void showLight(TextView note, float light) {
-        note.setText(light > 1.2f ? "Might use more battery" : "Might use a little less battery");
-        note.setVisibility(light > 1.2f || light < 0.9f ? View.VISIBLE : View.GONE);
     }
 
     private Tile clockColour() {
@@ -846,7 +856,7 @@ public class MainActivity extends Activity {
         Tile t = new Tile(R.drawable.ic_timer, "Auto off");
         Runnable show = () -> {
             int minutes = Prefs.offAfter(this);
-            t.show(minutes != 0, minutes > 0 ? "After " + minutes + " minutes"
+            t.show(minutes != 0, Prefs.is(this, Prefs.SAVE_NOW) ? "20 s, until charged" : minutes > 0 ? "After " + minutes + " minutes"
                     : minutes == Prefs.EACH_SONG ? "Each song, 20 s" : "Never");
         };
         show.run();
@@ -915,6 +925,7 @@ public class MainActivity extends Activity {
         addGestures(col);
         col.addView(item(R.drawable.ic_lyrics, "Tap the cover", "It turns over to the lyrics, which come from lrclib.net"));
         addBattery(col);
+        addCount(col);
         addTip(col, "There is more in Settings, under User guide.");
         showPopup(col, "Got it");
     }
@@ -936,7 +947,7 @@ public class MainActivity extends Activity {
         col.addView(item(R.drawable.ic_lyrics, "Lyrics", "In Cover style, tap the cover to turn it over. Many songs light up word by word. Drag to look ahead, and it finds its way back. Swipe there for the next song, and with a CD or its case the disc rolls away"));
 
         addPart(col, "Clock");
-        col.addView(item(R.drawable.ic_clock, "Seven clocks, or none", "White or in the cover's colour, 12 or 24 hours"));
+        col.addView(item(R.drawable.ic_clock, "Eight clocks, or none", "White or in the cover's colour, 12 or 24 hours"));
         col.addView(item(R.drawable.ic_message, "Message icons", "Small icons for new messages, never what they say"));
 
         addPart(col, "Controls");
@@ -945,10 +956,12 @@ public class MainActivity extends Activity {
 
         addPart(col, "Settings");
         addBattery(col);
-        if (Lift.isPossible(this)) col.addView(item(R.drawable.ic_lift, "Lift to show", "Pick up your phone and your music is there"));
+        col.addView(item(R.drawable.ic_bolt, "When the battery runs low", "Under 30%, tap the line below your music to save until you charge. Under 10%, Afterglow saves by itself. "
+                + "Save when low turns that off"));
+        if (Lift.isPossible(this)) col.addView(item(R.drawable.ic_lift, "Lift to show", "Pick up your phone and your music is there, paused songs too"));
         col.addView(item(R.drawable.ic_bright, "Theme", "Eight colour schemes for this app"));
-        col.addView(item(R.drawable.ic_update, "Updates", "Tap the version at the bottom to look for a new one"));
-        addTip(col, "Paused songs show too, until you clear their notification.");
+        col.addView(item(R.drawable.ic_update, "Updates", "A small icon on the black screen says when there is a new version. To look yourself, tap the version at the bottom"));
+        addCount(col);
         addTip(col, "Play a Christmas song. Just try it.");
         return col;
     }
@@ -974,6 +987,13 @@ public class MainActivity extends Activity {
         col.addView(item(R.drawable.ic_eyelid, "Pull down with two fingers", "To shut its eyes. A touch opens them"));
     }
 
+    /** Nothing is counted before this has been shown. */
+    private void addCount(LinearLayout col) {
+        Prefs.set(this, Prefs.COUNT_TOLD, true);
+        col.addView(item(R.drawable.ic_people, "Live count", "Lets me see how many people have Afterglow on, never who or what they play. "
+                + "You can turn it off in Settings"));
+    }
+
     private void addBattery(LinearLayout col) {
         col.addView(item(R.drawable.ic_leaf, "Save more battery", "Auto off turns it black after a while"));
         String name = "Quick button", why = "On and off, next to Wi-Fi and torch";
@@ -988,10 +1008,12 @@ public class MainActivity extends Activity {
     private void showNews() {
         Prefs.setNewsSeen(this, Updater.self(this).getLongVersionCode());
         LinearLayout col = popupColumn("New in " + Updater.self(this).versionName);
-        col.addView(item(R.drawable.ic_lyrics, "Better lyrics", "They show up sooner, for more songs, and often light up word by word. Drag to look ahead"));
-        col.addView(item(R.drawable.ic_disc, "Every CD has a past", "Scratches, fingerprints, a crooked booklet, in a new case that mirrors a window"));
-        col.addView(item(R.drawable.ic_play, "Faster and smoother", "New songs start without a hiccup, and nothing jumps about any more"));
-        col.addView(item(R.drawable.ic_note, "A surprise", "Play a Christmas song. Just try it"));
+        if (Lift.isPossible(this)) col.addView(item(R.drawable.ic_lift, "Lift to show, fixed", "Faster, still works when the phone has been lying around, and a shake is far less likely to set it off"));
+        col.addView(item(R.drawable.ic_note, "Swipes that stick", "Skip a song, and the old one doesn't come back any more"));
+        col.addView(item(R.drawable.ic_clock, "Three new clocks", "Light, Straight and One bit. Elegant and Half words are gone"));
+        col.addView(item(R.drawable.ic_leaf, "Help with a low battery", "Under 30% you can save with one tap. Under 10% it saves by itself, unless you turn that off"));
+        col.addView(item(R.drawable.ic_update, "Updates say hello", "A small icon on the black screen when there is a new version"));
+        addCount(col);
         showPopup(col, "Got it");
     }
 
@@ -1002,6 +1024,7 @@ public class MainActivity extends Activity {
         Release r = possible ? Updater.newer : null;
         update.setVisibility(r == null ? View.GONE : View.VISIBLE);
         if (r != null) {
+            if (!r.version.equals(Prefs.updateSeen(this))) Prefs.setUpdateSeen(this, r.version);
             LinearLayout card = (LinearLayout) ((LinearLayout) update).getChildAt(0), words = (LinearLayout) card.getChildAt(1);
             ((TextView) words.getChildAt(0)).setText("Afterglow " + r.version + " is here");
             ((TextView) words.getChildAt(1)).setText(Updater.state == Updater.LOADING ? "Downloading, " + Updater.percent + "%"
@@ -1073,9 +1096,9 @@ public class MainActivity extends Activity {
 
     private void showLicences() {
         StringBuilder all = new StringBuilder();
-        String[] names = {"Google Sans Flex", "Instrument Serif (changed)", "Anton (changed)", "Monoton (changed)", "Imbue (changed)",
+        String[] names = {"Google Sans Flex", "Inter (changed)", "Anton (changed)", "Monoton (changed)", "Imbue (changed)",
                 "Material Color Utilities"};
-        String[] files = {"GoogleSansFlex-OFL.txt", "InstrumentSerif-OFL.txt", "Anton-OFL.txt", "Monoton-OFL.txt", "Imbue-OFL.txt",
+        String[] files = {"GoogleSansFlex-OFL.txt", "Inter-OFL.txt", "Anton-OFL.txt", "Monoton-OFL.txt", "Imbue-OFL.txt",
                 "material-color-utilities-Apache-2.0.txt"};
         for (int n = 0; n < files.length; n++) {
             String file = files[n];
