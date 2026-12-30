@@ -12,8 +12,7 @@ import java.nio.charset.StandardCharsets;
 
 /**
  * Tells a counter that someone's box is showing: the version, and whether it is the first time that day. Nothing about
- * the phone, its owner or the music. The other end is in counter/worker.js. Only once the user has been told about it,
- * and not when it is switched off.
+ * the phone, its owner or the music. Whoever switched it off in 3.17, which had a switch, stays out of it.
  */
 final class LiveCount {
     private static final String COUNTER = "https://count.afterglow-app.workers.dev/ping";
@@ -34,7 +33,7 @@ final class LiveCount {
         long up = SystemClock.elapsedRealtime();
         if (up < next) return;
         next = up + EVERY_MS; // also when it fails: no hurry
-        if (!Prefs.is(context, Prefs.COUNT) || !Prefs.is(context, Prefs.COUNT_TOLD)) return;
+        if (!Prefs.is(context, Prefs.COUNT)) return;
         long now = System.currentTimeMillis(), last = Prefs.countedAt(context), wait = wait(last, now);
         if (wait > 0) { // Android had closed the app in between
             next = up + wait;

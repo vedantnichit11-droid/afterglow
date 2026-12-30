@@ -20,7 +20,7 @@
 - **Six covers.** One is a CD that spins, another a CD case that catches the light.
 - **Lyrics.** Tap the cover to turn it over. Many songs light up word by word.
 - **Simple to use.** Swipe to skip, slide for brightness and volume, or just pick up your phone.
-- **Private.** No ads, no account, nothing about you or what you play is collected. There's one anonymous [count](#privacy), and you can turn it off.
+- **Private.** No ads, no account, and nothing that says who you are. See [Privacy](#privacy).
 
 The rest is more fun to find yourself. Play something, press the power button, and look around. And yes, the hat and the snow come by themselves with a Christmas song.
 
@@ -81,7 +81,7 @@ Open Afterglow. It has four tabs, and most changes show in the preview at the to
   - **CDs have a past.** Scratches show where the light falls on them, the booklet sits a little crooked, and the print isn't quite centred. Each album has its own marks and keeps them.
 - **Clock:** eight clocks or none, and small icons for new messages, never what they say.
 - **Controls:** the progress bar and its size (Slim, Normal or Bold), the song times (Time left, Full length or Hidden), and the buttons.
-- **Settings:** brightness, battery, the app's theme, Lift to show, updates, the live count, and a quick button to turn Afterglow on and off next to Wi-Fi and the torch.
+- **Settings:** brightness, battery, the app's theme, Lift to show, updates, and a quick button to turn Afterglow on and off next to Wi-Fi and the torch.
 
 And play a Christmas song some time. Just try it.
 
@@ -111,8 +111,7 @@ If Lift to show stops working after a while, your phone may be putting Afterglow
 - Afterglow goes online for three things only:
   - **Lyrics,** only once you turn the cover over to them. It then sends the song's title, artist, album and length to [lrclib.net](https://lrclib.net).
   - **Updates,** at most once a day by itself, or when you ask. It asks GitHub for the newest version and sends nothing about you or your music.
-  - **Live count,** so I can see how many people have Afterglow on. While the music box is showing, at most every 10 minutes, it sends the app's version and whether it's the first time that day. There is no ID, no name and no song in it. The app tells you about it before it starts, and you can turn it off under **Settings → Live count**.
-- The counter runs on Cloudflare, which sees your internet address, as every website does. It is only used to stop someone from faking the numbers, and I don't save it. Only totals are kept. The code is in [`counter`](counter).
+  - **An anonymous count** of how many people use Afterglow, at most every 10 minutes while your music shows. It sends the app's version and whether it's the first time that day. No ID, no name, no song. Only totals are kept, on Cloudflare.
 - Afterglow never reads what your notifications say.
 
 ## Build it yourself

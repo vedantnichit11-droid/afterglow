@@ -10,7 +10,7 @@ final class Prefs {
     static final String ENABLED = "enabled", CLOCK = "clock", DIM = "dim", CHARGING_ONLY = "charging_only",
             HALO = "halo", TINT = "tint", TILE_ADDED = "tile_added", GUIDE_SEEN = "guide_seen", LYRICS = "lyrics",
             HOURS24 = "hours24", MESSAGES = "messages", SAVER = "saver", LOW_SAVER = "low_saver",
-            SAVE_NOW = "save_now", OFFERED = "save_offered", COUNT = "count", COUNT_TOLD = "count_told",
+            SAVE_NOW = "save_now", OFFERED = "save_offered", COUNT = "count", // 3.17 had a switch for it
             LIFT = "lift", PLAIN_BAR = "plain_bar", ANIMATION = "spin"; // 3.13 only had it for the CD
 
     private Prefs() {}

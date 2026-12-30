@@ -214,9 +214,6 @@ public class MainActivity extends Activity {
             quick.view.setMinimumHeight(dp(64));
             add(settings, quick.view, 6);
         }
-        Tile count = toggle(R.drawable.ic_people, "Live count", "Says that someone is listening, never who", Prefs.COUNT);
-        count.view.setMinimumHeight(dp(64));
-        add(settings, count.view, 6);
 
         privacy = text("", 13, Fonts.REGULAR, ui.quiet);
         privacy.setGravity(Gravity.CENTER);
@@ -292,9 +289,7 @@ public class MainActivity extends Activity {
                 + "It only does this while lyrics are showing."
                 : "While lyrics are off, what you play stays on your phone."
                 : tab == CLOCK && MessageIcons.wanted(this)
-                ? "Message icons only look at which app a notification is from, not what it says."
-                : tab == SETTINGS ? "Live count tells Afterglow's maker how many people have it on right now. It sends the "
-                + "app's version and whether it's the first time today, nothing about you or your music." : "";
+                ? "Message icons only look at which app a notification is from, not what it says." : "";
         privacy.setText(words);
         privacy.setVisibility(words.isEmpty() ? View.GONE : View.VISIBLE);
     }
@@ -324,7 +319,7 @@ public class MainActivity extends Activity {
         if (!Prefs.is(this, Prefs.GUIDE_SEEN)) {
             Prefs.setNewsSeen(this, Updater.self(this).getLongVersionCode()); // all of it is new to them
             showGuide();
-        } else if (Prefs.newsSeen(this) < Updater.self(this).getLongVersionCode() || !Prefs.is(this, Prefs.COUNT_TOLD)) {
+        } else if (Prefs.newsSeen(this) < Updater.self(this).getLongVersionCode()) {
             showNews();
         }
     }
@@ -925,7 +920,6 @@ public class MainActivity extends Activity {
         addGestures(col);
         col.addView(item(R.drawable.ic_lyrics, "Tap the cover", "It turns over to the lyrics, which come from lrclib.net"));
         addBattery(col);
-        addCount(col);
         addTip(col, "There is more in Settings, under User guide.");
         showPopup(col, "Got it");
     }
@@ -961,7 +955,6 @@ public class MainActivity extends Activity {
         if (Lift.isPossible(this)) col.addView(item(R.drawable.ic_lift, "Lift to show", "Pick up your phone and your music is there, paused songs too"));
         col.addView(item(R.drawable.ic_bright, "Theme", "Eight colour schemes for this app"));
         col.addView(item(R.drawable.ic_update, "Updates", "A small icon on the black screen says when there is a new version. To look yourself, tap the version at the bottom"));
-        addCount(col);
         addTip(col, "Play a Christmas song. Just try it.");
         return col;
     }
@@ -987,13 +980,6 @@ public class MainActivity extends Activity {
         col.addView(item(R.drawable.ic_eyelid, "Pull down with two fingers", "To shut its eyes. A touch opens them"));
     }
 
-    /** Nothing is counted before this has been shown. */
-    private void addCount(LinearLayout col) {
-        Prefs.set(this, Prefs.COUNT_TOLD, true);
-        col.addView(item(R.drawable.ic_people, "Live count", "Lets me see how many people have Afterglow on, never who or what they play. "
-                + "You can turn it off in Settings"));
-    }
-
     private void addBattery(LinearLayout col) {
         col.addView(item(R.drawable.ic_leaf, "Save more battery", "Auto off turns it black after a while"));
         String name = "Quick button", why = "On and off, next to Wi-Fi and torch";
@@ -1013,7 +999,6 @@ public class MainActivity extends Activity {
         col.addView(item(R.drawable.ic_clock, "Three new clocks", "Light, Straight and One bit. Elegant and Half words are gone"));
         col.addView(item(R.drawable.ic_leaf, "Help with a low battery", "Under 30% you can save with one tap. Under 10% it saves by itself, unless you turn that off"));
         col.addView(item(R.drawable.ic_update, "Updates say hello", "A small icon on the black screen when there is a new version"));
-        addCount(col);
         showPopup(col, "Got it");
     }
 
