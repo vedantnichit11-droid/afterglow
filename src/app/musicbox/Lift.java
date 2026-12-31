@@ -44,15 +44,18 @@ final class Lift implements SensorEventListener {
     private final Handler handler;
     private final PowerManager.WakeLock lookLock, watchLock;
     private final BooleanSupplier isPlaying, hasSong;
-    private final Runnable coming, missed, lifted;
+    private final Runnable coming, likely, missed, lifted;
     private final Pickup pickup = new Pickup();
     /** Waiting; with the motion sensor on all the time; having a short look; after a hand was felt. */
     private boolean waiting, watching, looking, touched;
     /** The distance sensor is on; it has spoken; and says that something is right in front of the phone. */
     private boolean asking, answered, covered;
-    /** Word went out that it is probably being picked up, last seen so at that time. */
-    private boolean announced;
+    /** Word went out that it may be picked up, last seen so at that time; and that it probably is. */
+    private boolean announced, probable;
     private long likelyAt;
+    /** Moved, but not picked up. For a while after that, moving alone is no reason to get ready. */
+    private long comingSince, onlyMovedAt = -CALM_MS;
+    private static final long CALM_MS = 20_000, READY_MS = 3_000;
     private long since, lookedAt, playedAt;
     /** By the clock that goes on in sleep. */
     private long heardAt;
@@ -74,7 +77,8 @@ final class Lift implements SensorEventListener {
     };
 
     private void notLifted() {
-        Log.i(TAG, (touched ? "touched" : "tilted") + (covered ? ", but covered" : ", but not held up"));
+        Log.i(TAG, (touched ? "touched" : "tilted") + (covered ? ", but covered" : ", but not held up")
+                + ", leaning " + Math.round(pickup.leans) + ", turned " + Math.round(pickup.turn) + (answered ? "" : ", distance unknown"));
         stopLooking();
         if (!watching) armTilt(); // it lies somewhere else now, perhaps
     }
@@ -95,14 +99,16 @@ final class Lift implements SensorEventListener {
 
     /**
      * @param hasSong whether there is anything to show, playing or not
-     * @param coming it is probably being picked up: time to get ready
+     * @param coming it begins to move: time to get ready
+     * @param likely it is probably being picked up
      * @param missed no, it wasn't
      */
-    Lift(Context c, Handler handler, BooleanSupplier isPlaying, BooleanSupplier hasSong, Runnable coming, Runnable missed, Runnable lifted) {
+    Lift(Context c, Handler handler, BooleanSupplier isPlaying, BooleanSupplier hasSong, Runnable coming, Runnable likely, Runnable missed, Runnable lifted) {
         this.handler = handler;
         this.isPlaying = isPlaying;
         this.hasSong = hasSong;
         this.coming = coming;
+        this.likely = likely;
         this.missed = missed;
         this.lifted = lifted;
         sensors = c.getSystemService(SensorManager.class);
@@ -121,6 +127,9 @@ final class Lift implements SensorEventListener {
         lookLock.setReferenceCounted(false);
         watchLock.setReferenceCounted(false);
     }
+
+    /** Something is right in front of the phone. The distance sensor takes a fifth of a second to say so. */
+    boolean isCovered() { return answered && covered; }
 
     void start() {
         if (tilt == null || motion == null) return;
@@ -235,7 +244,7 @@ final class Lift implements SensorEventListener {
 
     private void takeBack() {
         if (!announced) return;
-        announced = false;
+        announced = probable = false;
         missed.run();
     }
 
@@ -287,13 +296,24 @@ final class Lift implements SensorEventListener {
         }
         if (pickup.isRising() && !rising) risingSince = e.timestamp;
         if (pickup.isRising() && (!rising || !asking)) ask();
-        if (pickup.isLikely() && !(answered && covered)) {
+        boolean moves = pickup.isRising() && !pickup.isRough() && now - onlyMovedAt > CALM_MS;
+        if ((pickup.isLikely() || moves) && !(answered && covered)) {
             likelyAt = now;
             if (!announced) {
                 announced = true;
+                comingSince = now;
                 coming.run();
             }
+            if (pickup.isLikely() && !probable) {
+                probable = true;
+                likely.run();
+            }
+            if (!probable && now - comingSince > READY_MS) { // walking about, say
+                onlyMovedAt = now;
+                takeBack();
+            }
         } else if (announced && now - likelyAt > MISSED_MS) {
+            if (!probable) onlyMovedAt = now;
             takeBack();
         }
         if (!up) return;

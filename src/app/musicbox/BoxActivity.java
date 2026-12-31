@@ -70,6 +70,7 @@ public class BoxActivity extends Activity implements BoxView.Controls {
 
     /** True if the box went dark by itself after showing a song, so it may come back with the next one. */
     static boolean awaitsSong() {
+        if (current != null && current.veiled) return current.veiledSongs;
         return current != null && current.resting && !current.pausedDark && !current.eyesShut
                 && Prefs.offAfter(current) == Prefs.EACH_SONG;
     }
@@ -87,6 +88,19 @@ public class BoxActivity extends Activity implements BoxView.Controls {
     /** Lets the box turn the screen on the next time it is brought to the front. */
     static void lightUp() {
         if (current != null) current.setTurnScreenOn(true);
+    }
+
+    /** The same, but nothing can be seen yet. @param songs whether the next song may show it as well */
+    static void lightUpBlack(boolean songs) {
+        if (current == null) return;
+        current.veiledSongs = songs;
+        current.veil();
+        current.setTurnScreenOn(true);
+    }
+
+    /** Shows what is behind the black. */
+    static void uncover() {
+        if (current != null && current.resting) current.stir();
     }
 
     static void close() {
@@ -138,6 +152,17 @@ public class BoxActivity extends Activity implements BoxView.Controls {
     private String lyricsOf;
     private MediaSessionManager sessionManager;
     private PowerManager.WakeLock pocket;
+    private boolean resumed;
+
+    /**
+     * Blanks the screen in a pocket. Not before the box is seen: it starts the distance sensor anew, which then never
+     * answers Lift.
+     */
+    private void guard() {
+        if (pocket == null || preview || !resumed || pocket.isHeld() || MediaWatcher.isDawning()) return;
+        if (getSystemService(PowerManager.class).isInteractive()) pocket.acquire();
+    }
+
     /** The music app or a message, waiting for the phone to be unlocked. */
     private PendingIntent opening;
     /** The message's notification, if it goes away once opened. */
@@ -291,7 +316,57 @@ public class BoxActivity extends Activity implements BoxView.Controls {
         }
     };
 
+    /**
+     * Black still costs about half of what a lit box does, so after a while the screen goes off for real. A touch can
+     * bring the box back until then. Between two songs nobody needs that for long.
+     */
+    private static final long OFF_SOON_MS = 4_000, OFF_LATER_MS = 60_000;
+    private final Runnable switchOff = () -> { if (resting && !preview) setTimeout(3_000); };
+    private boolean hurried;
+
+    /** How long Android leaves the screen on without a touch. Its own lock screen does it this way; elsewhere nothing happens. */
+    private void setTimeout(long ms) {
+        try {
+            WindowManager.LayoutParams lp = getWindow().getAttributes();
+            WindowManager.LayoutParams.class.getField("userActivityTimeout").setLong(lp, ms);
+            getWindow().setAttributes(lp);
+            hurried = ms >= 0;
+        } catch (ReflectiveOperationException e) {
+            Log.i("Afterglow", "the screen goes off when Android wants");
+        }
+    }
+
+    /** Whether a screen that was lit for nothing can be switched off again. */
+    static boolean canSwitchOff() {
+        try {
+            WindowManager.LayoutParams.class.getField("userActivityTimeout");
+            return true;
+        } catch (NoSuchFieldException e) {
+            return false;
+        }
+    }
+
+    /** Lit up in advance: black, and off again very soon unless someone picks up the phone or touches it. */
+    private boolean veiled, veiledSongs;
+    private static final long VEILED_MS = 1_500;
+
+    private void veil() {
+        darken();
+        veiled = true;
+        curtain.animate().cancel();
+        curtain.setAlpha(1);
+        curtain.setVisibility(View.VISIBLE);
+        setBrightness(0);
+        handler.removeCallbacks(switchOff);
+        setTimeout(VEILED_MS);
+    }
+
     private void goDark() {
+        darken();
+        if (!preview) MediaWatcher.boxWentDark();
+    }
+
+    private void darken() {
         resting = true;
         handler.removeCallbacks(dim);
         handler.removeCallbacks(settle);
@@ -299,7 +374,8 @@ public class BoxActivity extends Activity implements BoxView.Controls {
         box.setCalm(true);
         box.stopLyrics();
         getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        if (!preview) MediaWatcher.boxWentDark();
+        handler.removeCallbacks(switchOff);
+        handler.postDelayed(switchOff, Prefs.offAfter(this) == Prefs.EACH_SONG && !pausedDark && !eyesShut ? OFF_SOON_MS : OFF_LATER_MS);
     }
 
     /** Whoever is reading the lyrics isn't done yet. */
@@ -401,15 +477,18 @@ public class BoxActivity extends Activity implements BoxView.Controls {
         LiveCount.begin();
         handler.post(tick);
         handler.postDelayed(drift, DRIFT_MS);
-        stir();
+        if (!preview && MediaWatcher.isDawning()) veil();
+        else stir();
     }
 
     @Override protected void onResume() {
         super.onResume();
-        if (pocket != null && !preview) pocket.acquire();
+        resumed = true;
+        guard();
     }
 
     @Override protected void onPause() {
+        resumed = false;
         if (pocket != null && pocket.isHeld()) pocket.release(PowerManager.RELEASE_FLAG_WAIT_FOR_NO_PROXIMITY);
         super.onPause();
     }
@@ -426,7 +505,7 @@ public class BoxActivity extends Activity implements BoxView.Controls {
         senseLight(false);
         sessionManager.removeOnActiveSessionsChangedListener(sessionsChanged);
         follow(null);
-        if (isFinishing()) return;
+        if (isFinishing() || isChangingConfigurations()) return; // built again: closing this one would close the new one
         PowerManager pm = getSystemService(PowerManager.class);
         if (!pm.isInteractive()) {
             screenWentOff = true; // MediaWatcher closes us
@@ -625,9 +704,12 @@ public class BoxActivity extends Activity implements BoxView.Controls {
         handler.removeCallbacks(restPaused);
         box.setScrolling(true);
         if (resting) {
-            resting = false;
+            resting = veiled = false;
+            handler.removeCallbacks(switchOff);
+            if (hurried) setTimeout(-1);
             pausedDark = false;
-            if (!preview) MediaWatcher.boxIsNotDark();
+            if (!preview) MediaWatcher.boxIsBack();
+            guard();
             if (eyesShut) eyelids.moveTo(0, () -> {});
             eyesShut = false;
             box.setQuiet(false);

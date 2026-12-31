@@ -38,12 +38,13 @@ Afterglow isn't on Google Play. It needs access to notifications to see what is 
 4. Install the APK.
 5. **Turn Play Protect back on straight away.** It protects your phone from harmful apps.
 
-It works with any music app that shows the usual Android media controls. Open Afterglow, and it shows you the first two permissions, the ones it needs:
+It works with any music app that shows the usual Android media controls. Open Afterglow, and it takes you through the setup, one step at a time. It needs the first two permissions:
 
 | Permission | What for |
 |---|---|
 | Notification access | To see which song is playing and control it |
 | Appear on top (display over other apps) | To open by itself when the screen turns off |
+| Stay awake (unrestricted battery use) | Optional, for **Lift to show**. Without it, some phones put Afterglow to sleep after a few minutes |
 | Install unknown apps | Only if you update from inside the app. It asks the first time |
 
 If Android says the notification setting is restricted, open **Settings → Apps → Afterglow**, tap **⋮** and choose **Allow restricted settings**.
@@ -67,7 +68,7 @@ Play a song and press the power button. Your music shows on a black screen.
 | Slide up or down on the right | Volume |
 | Pull down with two fingers | The screen goes black. Touch it to bring your music back |
 | Tap the cover | Lyrics, in Cover style with Lyrics turned on |
-| Pick up your phone | Your music shows, also a paused song, with **Lift to show** turned on |
+| Pick up your phone | Your music shows, also a paused song and also lying in bed, with **Lift to show** turned on |
 | Drag the lyrics | Read ahead or back. After a few seconds they return to the song |
 
 ### Make it yours
@@ -78,10 +79,11 @@ Open Afterglow. It has four tabs, and most changes show in the preview at the to
   - **Soft scallop** and **CD** turn slowly while music plays.
   - **Glass edge** shines once for each new song.
   - **CD case** stays where it is when you swipe. Only the disc slides out, and the next one slides in. Its shiny lid mirrors a window, which moves along with the disc.
+  - **Every song has its own light.** The rainbow on a CD falls differently each time.
   - **CDs have a past.** Scratches show where the light falls on them, the booklet sits a little crooked, and the print isn't quite centred. Each album has its own marks and keeps them.
 - **Clock:** eight clocks or none, and small icons for new messages, never what they say.
 - **Controls:** the progress bar and its size (Slim, Normal or Bold), the song times (Time left, Full length or Hidden), and the buttons.
-- **Settings:** brightness, battery, the app's theme, Lift to show, updates, and a quick button to turn Afterglow on and off next to Wi-Fi and the torch.
+- **Settings:** brightness, battery (**Auto off**, **Energy saver**), the app's theme, Lift to show, updates, and a quick button to turn Afterglow on and off next to Wi-Fi and the torch.
 
 And play a Christmas song some time. Just try it.
 
@@ -95,16 +97,17 @@ The lit screen is what uses power. These come from short test runs with music pl
 |---|---|
 | Music only, screen off | about 1.5% |
 | Afterglow, **Auto off** on "Each song, 20 s" | about 2% |
-| Afterglow always showing | about 4 to 5% |
+| Afterglow always showing, with **Energy saver** | about 4 to 5% |
+| Afterglow always showing, without it | about 5 to 6% |
 
-To save the most, set **Settings → Auto off** to **Each song, 20 s**. It shows each new song for a moment, then goes dark.
+To save the most, set **Settings → Auto off** to **Each song, 20 s**. It shows each new song for a moment, then the screen switches off. **Energy saver** makes everything slower and dimmer. On a new install it starts turned off.
 
 When the battery runs low, Afterglow helps:
 
 - **Under 30%,** a line below your music offers to save. Tap it, and each song shows for 20 seconds until you charge.
 - **Under 10%,** it saves by itself. You can turn that off with **Settings → Save when low**.
 
-If Lift to show stops working after a while, your phone may be putting Afterglow to sleep. Open the phone's own **Settings → Apps → Afterglow → Battery** and choose **Unrestricted**.
+If Lift to show stops working after a while, your phone is putting Afterglow to sleep. Allow **Stay awake** in Afterglow's Settings. That's the same as the phone's own **Settings → Apps → Afterglow → Battery → Unrestricted**.
 
 ## Privacy
 
