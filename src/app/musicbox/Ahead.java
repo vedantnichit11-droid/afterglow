@@ -34,6 +34,9 @@ final class Ahead {
         made.put(List.of(what), o);
     }
 
+    /** For what keeps its picture itself. */
+    static void soon(Runnable r) { worker.execute(r); }
+
     /** Whatever was being made for another song isn't needed any more. */
     static void run(List<Runnable> steps) {
         int mine = ++turn;

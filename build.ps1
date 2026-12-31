@@ -14,8 +14,8 @@ $pass = 'pass:android'
 $apk = "$out\afterglow.apk"
 $rename = @()
 $manifest = "$PSScriptRoot\AndroidManifest.xml"
-$version = '3.17.1'
-$code = '30'
+$version = '3.18'
+$code = '31'
 $sources = @("$PSScriptRoot\src", "$out\gen")
 if ($Friends -or $Test) {
     $key = "$env:USERPROFILE\afterglow-keys\afterglow-friends.jks"
@@ -23,11 +23,12 @@ if ($Friends -or $Test) {
     $apk = "$out\afterglow-friends.apk"
     $rename = @('--rename-manifest-package', 'app.afterglow.friends')
     if (-not (Test-Path $key)) { throw "The friends key is missing: $key" }
-    # Only this copy updates itself from GitHub: a store does that by itself, and doesn't allow this permission.
+    # Only this copy updates itself from GitHub: a store does that by itself, and doesn't allow this permission. The other one
+    # lets it ask to stay awake; a store wants that to be done in the phone's settings.
     New-Item -ItemType Directory -Force $out | Out-Null
     $plain = Get-Content $manifest -Raw
     $manifest = "$out\AndroidManifest-friends.xml"
-    $plain.Replace('    <application ', "    <uses-permission android:name=`"android.permission.REQUEST_INSTALL_PACKAGES`" />`n    <application ") |
+    $plain.Replace('    <application ', "    <uses-permission android:name=`"android.permission.REQUEST_INSTALL_PACKAGES`" />`n    <uses-permission android:name=`"android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS`" />`n    <application ") |
         Set-Content $manifest
 }
 
@@ -40,11 +41,11 @@ function Invoke-Step {
 New-Item -ItemType Directory -Force "$out\gen", "$out\classes", "$out\dex" | Out-Null
 if ($Test) {
     $apk = "$out\afterglow-battery-test.apk"
-    $version += '-test'
     $sources += "$PSScriptRoot\test"
     $plain = Get-Content $manifest -Raw
     $manifest = "$out\AndroidManifest-test.xml"
-    $plain.Replace('<application ', '<application android:name=".TestApp" ') | Set-Content $manifest
+    # An update from GitHub would replace the test, so this copy doesn't ask to install any.
+    $plain.Replace('<application ', '<application android:name=".TestApp" ') -replace '.*REQUEST_INSTALL_PACKAGES.*\r?\n', '' | Set-Content $manifest
 }
 Get-ChildItem "$out\classes" -Recurse -Filter *.class | Remove-Item
 

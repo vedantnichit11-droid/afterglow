@@ -11,7 +11,7 @@ final class Prefs {
             HALO = "halo", TINT = "tint", TILE_ADDED = "tile_added", GUIDE_SEEN = "guide_seen", LYRICS = "lyrics",
             HOURS24 = "hours24", MESSAGES = "messages", SAVER = "saver", LOW_SAVER = "low_saver",
             SAVE_NOW = "save_now", OFFERED = "save_offered", COUNT = "count", // 3.17 had a switch for it
-            LIFT = "lift", PLAIN_BAR = "plain_bar", ANIMATION = "spin"; // 3.13 only had it for the CD
+            LIFT = "lift", AWAKE_SKIPPED = "awake_skipped", PLAIN_BAR = "plain_bar", ANIMATION = "spin"; // 3.13 only had it for the CD
 
     private Prefs() {}
 
@@ -43,10 +43,13 @@ final class Prefs {
                 .putBoolean(CLOCK, true).putInt("clock_face", ClockView.NEON)
                 .putInt("bar", WaveView.WAVY).putInt("bar_size", WaveView.NORMAL).putInt("times", NO_TIMES)
                 .putInt("buttons", MorphButton.PILLS).putInt("theme", Ui.WALLPAPER)
-                .putBoolean(LIFT, true).putInt("level", STANDARD).apply();
+                .putBoolean(LIFT, true).putBoolean(SAVER, false).putInt("level", STANDARD).apply();
     }
 
-    /** Extras are off until chosen; the app itself, the halo, both energy savers, the animation and the count start on. */
+    /**
+     * Extras are off until chosen; the app itself, the halo, saving when low, the animation and the count
+     * start on. So does the energy saver for whoever had Afterglow before 3.18, see {@link #begin}.
+     */
     static boolean is(Context c, String key) {
         return p(c).getBoolean(key, ENABLED.equals(key) || HALO.equals(key) || SAVER.equals(key) || LOW_SAVER.equals(key)
                 || ANIMATION.equals(key) || COUNT.equals(key));

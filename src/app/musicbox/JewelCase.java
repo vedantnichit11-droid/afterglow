@@ -19,6 +19,13 @@ final class JewelCase {
 
             float rough(float2 p) { return fract(sin(dot(floor(p), float2(12.9898, 78.233)) + seed) * 43758.5453); }
 
+            // The same, without its steps.
+            float smoothed(float2 p) {
+                float2 i = floor(p), f = p - i;
+                f = f * f * (3.0 - 2.0 * f);
+                return mix(mix(rough(i), rough(i + float2(1.0, 0.0)), f.x), mix(rough(i + float2(0.0, 1.0)), rough(i + 1.0), f.x), f.y);
+            }
+
             float box(float2 p, float2 low, float2 high, float corner) {
                 float2 q = abs(p - (low + high) * 0.5) - (high - low) * 0.5 + corner;
                 return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - corner;
@@ -39,17 +46,19 @@ final class JewelCase {
 
                 float seam = -0.8 * u;
                 if (p.x < seam) {
-                    // The hinge: black ribs under clear plastic, each with its own line of light.
+                    // The hinge: the black tray with its fine ribs, deep under clear plastic.
                     float x = (p.x - low.x) / (seam - low.x);
                     float ends = min(p.y - low.y, high.y - p.y);
-                    float rib = fract(p.y / (5.0 * u)), round = sin(3.14159 * rib);
-                    float ribs = smoothstep(14.0 * u, 14.6 * u, ends) * smoothstep(0.1, 0.16, x) * smoothstep(0.92, 0.86, x);
-                    color = float3(0.05, 0.05, 0.057) + ribs * float3(0.1, 0.1, 0.112) * (round - 0.25);
-                    light += ribs * pow(max(sin(3.14159 * clamp(rib * 1.25, 0.0, 1.0)), 0.0), 14.0) * (0.1 + 0.3 * lit);
-                    // The pins it turns on.
-                    float pin = length(float2(p.x - mix(low.x, seam, 0.5), ends - 7.5 * u)) - 3.4 * u;
-                    light += smoothstep(0.9 * u, 0.0, abs(pin)) * 0.3 + smoothstep(0.5, -0.5, pin) * 0.05;
-                    light += 0.2 * exp(-pow((x - 0.24) / 0.09, 2.0)) * (0.35 + 0.65 * lit);
+                    float rib = fract(p.y / (3.6 * u));
+                    float ribs = smoothstep(9.0 * u, 10.0 * u, ends) * smoothstep(0.2, 0.25, x) * smoothstep(0.86, 0.8, x);
+                    color = float3(0.034, 0.035, 0.039) * (1.0 + 0.8 * x) + ribs * float3(0.075, 0.077, 0.085) * (sin(3.14159 * rib) - 0.45);
+                    light += ribs * smoothstep(0.24, 0.0, abs(rib - 0.36)) * (0.05 + 0.2 * lit) * (0.45 + 0.55 * sin(3.14159 * x));
+                    // The lid's two arms end here, and hold on to the tray.
+                    float arm = ends - 7.2 * u;
+                    light += smoothstep(0.7 * u, 0.0, abs(arm)) * (0.1 + 0.16 * lit) * smoothstep(0.06, 0.14, x);
+                    color *= 1.0 - 0.6 * smoothstep(1.3 * u, 0.0, abs(arm - 1.1 * u));
+                    // The spine bends the light into one long line, and a weak one beside it.
+                    light += exp(-pow((x - 0.13) / 0.045, 2.0)) * (0.08 + 0.3 * lit) + 0.06 * exp(-pow((x - 0.93) / 0.05, 2.0));
                 } else {
                     // The booklet isn't quite straight.
                     float2 m = p - size * 0.5 - shift;
@@ -57,8 +66,15 @@ final class JewelCase {
                     float paper = -box(b, float2(0.0), float2(size), 1.0 * u);
                     float2 at = clamp(b, float2(0.5), float2(size - 0.5));
                     if (paper > 0.0) {
-                        color = cover.eval(at).rgb;
-                        color *= 1.0 - 0.38 * exp(-paper / (1.8 * u)); // the rim keeps some light away
+                        // The tabs are lenses: what is under them is a bit further away.
+                        float2 under = float2(abs(q.x - 0.5) - 0.24, min(p.y, size - p.y) / size + 4.0 / 236.0) * size;
+                        float lens = smoothstep(11.0 * u, 9.5 * u, length(under));
+                        color = cover.eval(clamp(at + lens * under * float2(sign(q.x - 0.5), p.y < size * 0.5 ? 1.0 : -1.0) * 0.35, float2(0.5), float2(size - 0.5))).rgb;
+                        color *= 1.0 - 0.42 * exp(-paper / (1.5 * u)) - 0.1 * exp(-paper / (7.0 * u)); // the rim keeps some light away
+                        // Folded paper stands up a little at its back, and the light fades across it.
+                        color *= 1.0 - 0.16 * exp(-pow((b.x - 1.0 * u) / (4.5 * u), 2.0));
+                        light += 0.035 * exp(-pow((b.x - 10.0 * u) / (5.0 * u), 2.0));
+                        color *= 1.03 - 0.13 * smoothstep(-0.5, 1.0, c.x + c.y);
                     } else {
                         // Clear plastic beside the booklet carries a bit of its colours.
                         float2 near = clamp(b + (at - b) * 5.0, float2(0.5), float2(size - 0.5));
@@ -70,7 +86,8 @@ final class JewelCase {
                     float moon = length(tab - float2(0.0, -4.0 * u)) - 11.0 * u;
                     if (paper > 0.0) {
                         color *= 1.0 - 0.3 * smoothstep(2.6 * u, 0.0, moon) * step(0.0, moon);
-                        light += smoothstep(0.5, -0.5, moon) * 0.1 + smoothstep(1.0 * u, 0.0, abs(moon + 0.5 * u)) * (p.y < size * 0.5 ? 0.2 : 0.36);
+                        light += smoothstep(0.5, -0.5, moon) * 0.05 + smoothstep(0.8 * u, 0.0, abs(moon + 0.5 * u)) * (p.y < size * 0.5 ? 0.16 : 0.34);
+                        light += smoothstep(0.5 * u, 0.0, abs(moon + 2.2 * u)) * 0.08;
                     }
                     // Where the lid begins.
                     light += smoothstep(1.1 * u, 0.0, p.x - seam) * (0.18 + 0.3 * lit);
@@ -78,14 +95,16 @@ final class JewelCase {
                 }
 
                 // The outer edge is round, and catches light from the window and from behind.
-                float edge = smoothstep(1.5 * u, 0.0, -d);
+                float edge = smoothstep(0.9 * u, 0.1 * u, abs(-d - 0.6 * u));
                 float2 corner = min(p - low, high - p);
-                float worn = smoothstep(15.0 * u, 2.0 * u, corner.x + corner.y);
-                light += edge * (0.14 + 0.62 * lit * lit) * (0.8 + 0.4 * rough(p / (3.0 * u)));
-                // Corners get the knocks: scuffed white, in crumbs.
-                light += worn * smoothstep(0.55, 1.0, rough(p / (0.8 * u))) * 0.34 * smoothstep(5.0 * u, 0.0, -d);
+                float worn = smoothstep(12.0 * u, 1.0 * u, corner.x + corner.y);
+                light += edge * (0.1 + 0.72 * lit * lit) * (0.8 + 0.2 * smoothed(p / (9.0 * u)));
+                // Corners get the knocks: a bit of white haze.
+                light += worn * smoothed(p / (1.1 * u)) * smoothed(p / (3.0 * u) + 7.0) * 0.3 * smoothstep(4.0 * u, 0.0, -d);
                 float back = clamp((c.x + c.y) * 1.3 - 0.45, 0.0, 1.0);
-                light += edge * 0.42 * back;
+                light += edge * 0.5 * back;
+                // The wall has an inner side too, seen through the lid.
+                light += smoothstep(0.55 * u, 0.0, abs(-d - 2.7 * u)) * (0.05 + 0.2 * back + 0.12 * lit * lit) * step(seam, p.x);
                 light += 0.05 * smoothstep(0.6, -0.5, c.x + c.y);
 
                 float3 seen = 1.0 - (1.0 - color) * (1.0 - clamp(light, 0.0, 1.0));
@@ -97,6 +116,13 @@ final class JewelCase {
             uniform float size, hinge, rim, seed;
 
             float rough(float2 p) { return fract(sin(dot(floor(p), float2(12.9898, 78.233)) + seed) * 43758.5453); }
+
+            // The same, without its steps.
+            float smoothed(float2 p) {
+                float2 i = floor(p), f = p - i;
+                f = f * f * (3.0 - 2.0 * f);
+                return mix(mix(rough(i), rough(i + float2(1.0, 0.0)), f.x), mix(rough(i + float2(0.0, 1.0)), rough(i + 1.0), f.x), f.y);
+            }
 
             float box(float2 p, float2 low, float2 high, float corner) {
                 float2 q = abs(p - (low + high) * 0.5) - (high - low) * 0.5 + corner;
@@ -117,12 +143,12 @@ final class JewelCase {
                 if (p.x < seam) {
                     float x = (p.x - low.x) / (seam - low.x);
                     float ends = min(p.y - low.y, high.y - p.y);
-                    float rib = fract(p.y / (5.0 * u));
-                    float ribs = smoothstep(14.0 * u, 14.6 * u, ends) * smoothstep(0.1, 0.16, x) * smoothstep(0.92, 0.86, x);
+                    float rib = fract(p.y / (3.6 * u));
+                    float ribs = smoothstep(9.0 * u, 10.0 * u, ends) * smoothstep(0.2, 0.25, x) * smoothstep(0.86, 0.8, x);
                     dark = 1.0;
-                    color = float3(0.05, 0.05, 0.057) + ribs * float3(0.1, 0.1, 0.112) * (sin(3.14159 * rib) - 0.25);
-                    light += ribs * pow(max(sin(3.14159 * clamp(rib * 1.25, 0.0, 1.0)), 0.0), 14.0) * (0.1 + 0.3 * lit);
-                    light += 0.2 * exp(-pow((x - 0.24) / 0.09, 2.0)) * (0.35 + 0.65 * lit);
+                    color = float3(0.034, 0.035, 0.039) * (1.0 + 0.8 * x) + ribs * float3(0.075, 0.077, 0.085) * (sin(3.14159 * rib) - 0.45);
+                    light += ribs * smoothstep(0.24, 0.0, abs(rib - 0.36)) * (0.05 + 0.2 * lit) * (0.45 + 0.55 * sin(3.14159 * x));
+                    light += exp(-pow((x - 0.13) / 0.045, 2.0)) * (0.08 + 0.3 * lit);
                 } else {
                     float paper = -box(p, float2(0.0), float2(size), 1.0 * u);
                     dark = paper > 0.0 ? 0.4 * exp(-paper / (1.8 * u)) : 0.5;
@@ -132,11 +158,11 @@ final class JewelCase {
                     light += smoothstep(0.8 * u, 0.0, abs(fold - 0.5 * u)) * (0.1 + 0.12 * rough(p / (2.2 * u)));
                     light += smoothstep(1.1 * u, 0.0, p.x - seam) * (0.18 + 0.3 * lit);
                 }
-                float edge = smoothstep(1.5 * u, 0.0, -d);
+                float edge = smoothstep(0.9 * u, 0.1 * u, abs(-d - 0.6 * u));
                 float2 corner = min(p - low, high - p);
-                float worn = smoothstep(15.0 * u, 2.0 * u, corner.x + corner.y);
-                light += edge * (0.14 + 0.62 * lit * lit) * (0.8 + 0.4 * rough(p / (3.0 * u)));
-                light += worn * smoothstep(0.55, 1.0, rough(p / (0.8 * u))) * 0.34 * smoothstep(5.0 * u, 0.0, -d);
+                float worn = smoothstep(12.0 * u, 1.0 * u, corner.x + corner.y);
+                light += edge * (0.1 + 0.72 * lit * lit) * (0.8 + 0.2 * smoothed(p / (9.0 * u)));
+                light += worn * smoothed(p / (1.1 * u)) * smoothed(p / (3.0 * u) + 7.0) * 0.3 * smoothstep(4.0 * u, 0.0, -d);
                 light += edge * 0.42 * clamp((c.y - c.x) * 1.3 - 0.45, 0.0, 1.0);
                 light = clamp(light, 0.0, 1.0);
                 float3 seen = color * dark * (1.0 - light) + light;
@@ -149,15 +175,20 @@ final class JewelCase {
             uniform shader marksBefore;
             uniform float size, slide, share, side, gain;
 
-            // A window behind the viewer, with a bar across it. The plastic isn't quite flat, so its lines bend a little.
+            // A window behind the viewer, with a bar across it. The plastic isn't quite flat, so its lines bend a little,
+            // and it mirrors on both of its sides, so there is a weak second window beside the first.
             float window(float2 q) {
-                float across = q.x * 0.87 + q.y * 0.5 + 0.012 * sin(q.y * 5.0 + 0.6) - slide * 0.55;
+                float across = q.x * 0.87 + q.y * 0.5 - slide * 0.55;
+                if (across > 0.65 && across < 1.2) return 0.0;
+                across += 0.012 * sin(q.y * 5.0 + 0.6);
                 float up = q.y * 0.87 - q.x * 0.5;
-                float wide = smoothstep(0.06, 0.07, across) * smoothstep(0.47, 0.462, across) * mix(0.55, 1.0, smoothstep(0.06, 0.47, across));
-                float slim = smoothstep(0.495, 0.503, across) * smoothstep(0.605, 0.597, across) * 0.62;
-                float far = smoothstep(1.27, 1.28, across) * smoothstep(1.335, 1.325, across) * 0.5;
-                float bar = 1.0 - 0.75 * smoothstep(0.013, 0.007, abs(up - 0.13));
-                return (wide + slim) * bar * smoothstep(0.92, -0.25, up) + far * smoothstep(-0.5, 0.5, up);
+                if (across > 1.0) return smoothstep(1.24, 1.28, across) * smoothstep(1.34, 1.3, across) * 0.4 * smoothstep(-0.5, 0.5, up);
+                float soft = 0.006 + 0.016 * clamp(up + 0.4, 0.0, 1.0); // further away it is less sharp
+                float4 rise = clamp((float4(across, across + 0.017, across, across) - float4(0.07, 0.07, 0.5, 0.5)) / soft * 0.5 + 0.5, 0.0, 1.0);
+                float3 fall = clamp((float3(0.465, 0.465, 0.6) - float3(across, across + 0.017, across)) / soft * 0.5 + 0.5, 0.0, 1.0);
+                float wide = (0.8 * rise.x * fall.x + 0.26 * rise.y * fall.y) * (0.31 + 1.46 * across);
+                float bar = 1.0 - 0.7 * clamp((0.011 + soft - abs(up - 0.13)) / soft * 0.7, 0.0, 1.0);
+                return (wide + 0.6 * rise.z * fall.z) * bar * smoothstep(0.92, -0.25, up);
             }
 
             half4 main(float2 p) {

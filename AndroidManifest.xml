@@ -7,7 +7,8 @@
     <!-- For lyrics, which are off until turned on, and to look for updates. build.ps1 adds the permission to install them -->
     <uses-permission android:name="android.permission.INTERNET" />
 
-    <application android:label="Afterglow" android:icon="@drawable/ic_app" android:allowBackup="false">
+    <application android:label="Afterglow" android:icon="@drawable/ic_app" android:allowBackup="false"
+        android:enableOnBackInvokedCallback="true">
         <activity android:name=".MainActivity" android:exported="true"
             android:theme="@style/Settings" android:screenOrientation="portrait">
             <intent-filter>
@@ -15,6 +16,9 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <activity android:name=".SetupActivity" android:exported="false"
+            android:theme="@style/Settings" android:screenOrientation="portrait" />
 
         <activity android:name=".BoxActivity" android:exported="false"
             android:theme="@style/Black" android:launchMode="singleInstance" android:taskAffinity=""

@@ -57,16 +57,19 @@ final class Updater {
 
     private Updater() {}
 
-    /** Only the copy that is shared as a file may install: a store has its own updates. */
-    static boolean isPossible(Context c) {
+    /** Not every copy of the app has all permissions in its manifest, see build.ps1. */
+    static boolean asksFor(Context c, String permission) {
         try {
-            PackageManager pm = c.getPackageManager();
-            String[] asked = pm.getPackageInfo(c.getPackageName(), PackageManager.GET_PERMISSIONS).requestedPermissions;
-            return asked != null && Arrays.asList(asked).contains(Manifest.permission.REQUEST_INSTALL_PACKAGES)
-                    && !"com.android.vending".equals(pm.getInstallSourceInfo(c.getPackageName()).getInstallingPackageName());
+            String[] asked = c.getPackageManager().getPackageInfo(c.getPackageName(), PackageManager.GET_PERMISSIONS).requestedPermissions;
+            return asked != null && Arrays.asList(asked).contains(permission);
         } catch (PackageManager.NameNotFoundException e) {
             return false;
         }
+    }
+
+    /** Only the copy that is shared as a file may install: a store has its own updates. */
+    static boolean isPossible(Context c) {
+        return asksFor(c, Manifest.permission.REQUEST_INSTALL_PACKAGES) && !Allow.isFromPlayStore(c);
     }
 
     static PackageInfo self(Context c) {

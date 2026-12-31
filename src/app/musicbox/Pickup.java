@@ -2,7 +2,9 @@ package app.musicbox;
 
 /**
  * Tells whether a phone was picked up to be looked at: it lay flat, stood upright or hung down for a moment, was
- * really turned, and is now held still at an angle someone would read from.
+ * really turned, and is now held still at an angle someone would read from. In bed that is another one: over the face
+ * the screen looks down, and on the side the phone lies on its long edge. A pocket, a bag or a table is close to those
+ * too, so they take a bigger turn and a longer look.
  *
  * The pull of gravity alone can't tell. In a car that brakes, turns or goes through a pothole it points elsewhere too,
  * by 15 degrees and more, while the phone lies still. The gyroscope only feels real turning, so it has the last word.
@@ -24,8 +26,13 @@ final class Pickup {
     /** Above this many m/s2 of shaking, on average, it is taken along in a car, a bag or a hand. */
     private static final float ROUGH = 0.2f;
     /** Turned this far, there is little doubt: it needn't be quite still yet. */
-    private static final float CLEAR_TURN = 35, SLOWING = 1.5f;
+    private static final float CLEAR_TURN = 35, SLOWING = 2;
     private static final long CLEAR_HOLD_NS = 60_000_000L;
+    /** In bed: over the face up to here, for flat on its face is more; and on the side with this much pull on the edge. */
+    private static final float OVER_FACE_TO = 155, ON_EDGE = 5, BED_TURN = 30;
+    private static final long BED_HOLD_NS = 200_000_000L, BED_ROUGH_HOLD_NS = 350_000_000L, BED_ANSWER_NS = 450_000_000L;
+    /** Just woken by the tilt sensor, it can't know from where the phone was turned. */
+    private static final long WOKEN_NS = 3_000_000_000L;
     /** In radians a second: turning fast enough to be a lift, and slow enough to be read. */
     private static final float TURNS = 0.35f, STILL = 0.9f;
     private static final long GAP_NS = 400_000_000L, EVERY_NS = 35_000_000L;
@@ -34,7 +41,7 @@ final class Pickup {
     private final double[] pull = new double[3];
     /** How the phone was turned since the start, by the gyroscope alone. */
     private final double[] turned = {1, 0, 0, 0, 1, 0, 0, 0, 1};
-    private long movedAt, turnedAt, awayFrom, heldFrom;
+    private long begunAt, movedAt, turnedAt, awayFrom, heldFrom;
     private float rate, shaking;
     private boolean marked, likely;
     float leans, turn;
@@ -44,7 +51,7 @@ final class Pickup {
     private final long[] placeAt = new long[PLACES];
     private final double[][] placePull = new double[PLACES][3], placeTurned = new double[PLACES][9];
     private final float[] placeShaking = new float[PLACES];
-    private final boolean[] placeBlind = new boolean[PLACES];
+    private final boolean[] placeBlind = new boolean[PLACES], placeInBed = new boolean[PLACES];
     private int place;
 
     void reset() {
@@ -109,6 +116,7 @@ final class Pickup {
         long since = now - movedAt;
         if (movedAt == 0 || since > GAP_NS) {
             forget();
+            begunAt = now;
             pull[0] = x;
             pull[1] = y;
             pull[2] = z;
@@ -139,6 +147,7 @@ final class Pickup {
         marked = false;
 
         likely = false;
+        if (isInBed()) return heldInBed(now, blind, calm, tilted, answered, covered);
         if (leans < LEANS_FROM || leans > LEANS_TO || pull[1] < 1.5) {
             heldFrom = 0;
             return false;
@@ -154,7 +163,8 @@ final class Pickup {
             heldFrom = 0;
             return false;
         }
-        boolean clear = from >= 0 && !blind && !placeBlind[from] && turn >= CLEAR_TURN;
+        // From over the face it also comes by here on its way down to the bed.
+        boolean clear = from >= 0 && !blind && !placeBlind[from] && !placeInBed[from] && turn >= CLEAR_TURN;
         likely = !blind;
         if (!calm && !clear || rate > (clear ? SLOWING : STILL)) {
             heldFrom = 0;
@@ -165,6 +175,25 @@ final class Pickup {
         return held >= (clear ? CLEAR_HOLD_NS : blind ? BLIND_HOLD_NS : rough || guess ? ROUGH_HOLD_NS : HOLD_NS) && !covered && (answered || held >= ANSWER_NS);
     }
 
+    /** Held as people do lying down, on their back or on their side. */
+    private boolean isInBed() {
+        if (leans > OVER_FACE_TO || leans < 30) return false;
+        return pull[1] >= 1.5 ? leans > LEANS_TO : pull[1] > -4 && Math.abs(pull[0]) > ON_EDGE;
+    }
+
+    private boolean heldInBed(long now, boolean blind, boolean calm, boolean tilted, boolean answered, boolean covered) {
+        int from = farthest(now, blind);
+        boolean turned = from >= 0 && !blind && !placeBlind[from] && turn >= BED_TURN, woken = tilted && now - begunAt < WOKEN_NS;
+        likely = turned && rate < SLOWING;
+        if (!turned && !woken || !calm || rate > STILL) {
+            heldFrom = 0;
+            return false;
+        }
+        if (heldFrom == 0) heldFrom = now;
+        // The distance sensor often has nothing to say here, but would tell of a pocket.
+        return !covered && now - heldFrom >= (!answered || !turned ? BED_ANSWER_NS : isRough() ? BED_ROUGH_HOLD_NS : BED_HOLD_NS);
+    }
+
     private void remember(long now, boolean blind) {
         if (now - lastPlace() < EVERY_NS) return;
         placeAt[place] = now;
@@ -172,6 +201,7 @@ final class Pickup {
         System.arraycopy(turned, 0, placeTurned[place], 0, 9);
         placeShaking[place] = shaking;
         placeBlind[place] = blind;
+        placeInBed[place] = isInBed();
         place = (place + 1) % PLACES;
     }
 

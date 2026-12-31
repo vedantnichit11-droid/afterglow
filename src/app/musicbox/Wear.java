@@ -70,7 +70,7 @@ final class Wear {
             float way = r.nextInt(4) == 0 ? between(r, -1.5f, 1.5f) : usual + between(r, -0.22f, 0.22f);
             float longer = i == 0 ? between(r, 110, 160) : between(r, 14, 75);
             scratch(path, r, between(r, 5, 231), between(r, 5, 231), way, longer);
-            paint.setStrokeWidth(i == 0 ? 0.75f : between(r, 0.3f, 0.6f));
+            paint.setStrokeWidth(i == 0 ? 0.5f : between(r, 0.22f, 0.42f));
             paint.setColor(level(i == 0 ? 0.9f : between(r, 0.25f, 0.8f), 16));
             canvas.drawPath(path, paint);
         }
@@ -87,16 +87,26 @@ final class Wear {
         canvas.save();
         canvas.translate(between(r, 60, 150), between(r, 35, 130));
         canvas.rotate(between(r, -40, 40));
+        // Its lines run around a middle that sits low, and none of them is round or whole. Towards the sides they fade.
+        float phase = between(r, 0, 6), second = between(r, 0, 6);
         paint.setStrokeCap(Paint.Cap.BUTT);
-        for (int i = 0; i < 9; i++) {
-            float wide = 1.3f + i * 1.45f, high = wide * 1.3f + 1;
-            RectF oval = new RectF(-wide, -high + i * 0.35f, wide, high + i * 0.35f);
-            paint.setStrokeWidth(0.75f);
-            for (float at = between(r, 0, 60), end = at + 360; at < end; ) { // no print is whole
-                float piece = between(r, 25, 90);
-                paint.setColor(level(between(r, 0.35f, 0.9f) * (1 - i / 13f), 8));
-                canvas.drawArc(oval, at, Math.min(piece, end - at), false, paint);
-                at += piece + between(r, 2, 14);
+        for (int i = 0; i < 17; i++) {
+            float wide = 0.7f + i * 1.05f;
+            float x0 = 0, y0 = 0, thick = 1, gap = 0;
+            for (int k = 0; k <= 36; k++) {
+                double at = k * Math.PI / 18;
+                float wave = 1 + 0.07f * (float) Math.sin(2 * at + phase) + 0.05f * (float) Math.sin(3 * at + second + i * 0.12f);
+                float px = wide * wave * (float) Math.cos(at), py = wide * wave * 1.35f * (float) Math.sin(at) + 5 - i * 0.3f;
+                float in = 1 - (px * px / 130 + py * py / 250); // the pad of the finger
+                if (gap <= 0 && r.nextInt(12) == 0) gap = between(r, 0.5f, 1.6f);
+                if (k % 2 == 0) thick = between(r, 0.55f, 1);
+                if (k > 0 && in > 0 && gap-- <= 0) {
+                    paint.setStrokeWidth(0.52f * thick);
+                    paint.setColor(level(Math.min(1, 1.6f * in) * 0.8f * thick, 8));
+                    canvas.drawLine(x0, y0, px, py, paint);
+                }
+                x0 = px;
+                y0 = py;
             }
         }
         canvas.restore();
@@ -123,7 +133,7 @@ final class Wear {
             double at = r.nextFloat() * 2 * Math.PI;
             float along = (float) at + 1.57f + (r.nextInt(5) == 0 ? between(r, -1.2f, 1.2f) : between(r, -0.3f, 0.3f));
             scratch(path, r, 118 + far * (float) Math.cos(at), 118 + far * (float) Math.sin(at), along, between(r, 10, 60));
-            paint.setStrokeWidth(between(r, 0.35f, 0.8f));
+            paint.setStrokeWidth(between(r, 0.22f, 0.48f));
             paint.setAlpha(Math.round(255 * between(r, 0.35f, 1)));
             canvas.drawPath(path, paint);
         }

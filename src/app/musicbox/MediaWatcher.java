@@ -87,6 +87,7 @@ public class MediaWatcher extends NotificationListenerService {
             onScreenOff();
         } else {
             stopAwaitingSong();
+            if (dawning) return; // still black, and still waiting to be picked up
             stopAwaitingLift();
             if (!waiting) return;
             // Someone turned the screen on before the box was lit: leave them alone.
@@ -122,6 +123,7 @@ public class MediaWatcher extends NotificationListenerService {
         // Screen turned off while the box was up: the user wants it off, until they pick the phone up again.
         boolean wasShowing = BoxActivity.wasShowing(), awaits = BoxActivity.awaitsSong();
         BoxActivity.close();
+        endDawn();
         if (!wasShowing) {
             lightBox();
             return;
@@ -192,7 +194,7 @@ public class MediaWatcher extends NotificationListenerService {
         players.clear();
     }
 
-    /** The box is getting ready in the dark, because the phone is probably being picked up. */
+    /** The box is getting ready in the dark, because the phone moves and may be picked up. */
     private boolean preparing;
 
     private void prepareBox() {
@@ -200,7 +202,68 @@ public class MediaWatcher extends NotificationListenerService {
         KeyguardManager km = getSystemService(KeyguardManager.class);
         if (!km.isKeyguardLocked() && km.isKeyguardSecure()) return;
         preparing = waiting = true;
+        handler.removeCallbacks(dawn);
         openBox();
+    }
+
+    /** Turned so far that it is probably being picked up. */
+    private void lightEarly() {
+        if (!preparing) return;
+        boolean wrongLately = dawnedAt != 0 && SystemClock.elapsedRealtime() - dawnedAt <= DAWN_AGAIN_MS;
+        if (!wrongLately && BoxActivity.canSwitchOff()) handler.post(dawn);
+    }
+
+    /**
+     * Switching the screen on takes the phone a while. So that begins, still black, as soon as the box is drawn and
+     * nothing covers the phone, and the box shows once it surely is picked up. If not, the screen goes off again.
+     * Any sooner, and the lock screen is still in front of the box: it would be seen for a moment.
+     */
+    private boolean dawning;
+    private long dawnedAt;
+    /** After a wrong guess it waits to be sure for a while: someone may be walking around with it. */
+    private static final long DAWN_AGAIN_MS = 60_000;
+
+    static boolean isDawning() { return instance != null && instance.dawning; }
+
+    private final Runnable dawn = new Runnable() {
+        @Override public void run() {
+            if (!preparing || !asleep) return;
+            if (!BoxActivity.isReady(false) || lift.isCovered()) {
+                handler.postDelayed(this, 10);
+                return;
+            }
+            Log.i(TAG, "lighting screen, still black");
+            stopWaiting();
+            cpu.acquire(3_000);
+            dawning = true;
+            dawnedAt = SystemClock.elapsedRealtime();
+            handler.postDelayed(noDawn, 3_000);
+            BoxActivity.lightUpBlack(awaited != null);
+            openBox();
+        }
+    };
+
+    /** The screen didn't come on. */
+    private final Runnable noDawn = () -> {
+        if (!dawning || !asleep) return;
+        endDawn();
+        BoxActivity.close();
+        awaitLift();
+    };
+
+    private void endDawn() {
+        dawning = false;
+        handler.removeCallbacks(noDawn);
+    }
+
+    /** Surely picked up, or a new song came. */
+    private void showNow() {
+        Log.i(TAG, "showing the box");
+        endDawn();
+        dawnedAt = 0;
+        stopAwaitingSong();
+        stopAwaitingLift();
+        BoxActivity.uncover();
     }
 
     private void putBoxAway() {
@@ -215,6 +278,8 @@ public class MediaWatcher extends NotificationListenerService {
             stopAwaitingLift();
         } else if (current(this) == null) {
             Log.i(TAG, "nothing to show"); // but there may be again
+        } else if (dawning) {
+            showNow();
         } else if (asleep) {
             lightBox();
         } else {
@@ -225,8 +290,18 @@ public class MediaWatcher extends NotificationListenerService {
     /** The box went dark, though the screen may still be on. */
     static void boxWentDark() { if (instance != null && instance.registered) instance.awaitLift(); }
 
+    /** Seen again, perhaps by a touch or a new song: then the early light was no wrong guess. */
+    static void boxIsBack() {
+        if (instance != null && instance.dawning) instance.dawnedAt = 0;
+        boxIsNotDark();
+    }
+
     /** The box is back, or gone for good. */
-    static void boxIsNotDark() { if (instance != null && instance.registered) instance.stopAwaitingLift(); }
+    static void boxIsNotDark() {
+        if (instance == null || !instance.registered) return;
+        instance.endDawn();
+        instance.stopAwaitingLift();
+    }
 
     private boolean mayShow() {
         if (!Prefs.is(this, Prefs.ENABLED) || !Settings.canDrawOverlays(this)) return false;
@@ -240,6 +315,10 @@ public class MediaWatcher extends NotificationListenerService {
         if (current(this) == null) {
             Log.i(TAG, "no music notification, staying away");
             if (asleep && !following) awaitLift(); // it may begin while the phone sleeps
+            return;
+        }
+        if (dawning) {
+            showNow();
             return;
         }
         screenOffAt = SystemClock.elapsedRealtime();
@@ -369,7 +448,7 @@ public class MediaWatcher extends NotificationListenerService {
         cpu = getSystemService(PowerManager.class)
                 .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Afterglow:lockwait");
         cpu.setReferenceCounted(false);
-        lift = new Lift(this, handler, () -> playing(this) != null, () -> current(this) != null, this::prepareBox, this::putBoxAway, this::onLifted);
+        lift = new Lift(this, handler, () -> playing(this) != null, () -> current(this) != null, this::prepareBox, this::lightEarly, this::putBoxAway, this::onLifted);
         IntentFilter f = new IntentFilter(Intent.ACTION_SCREEN_OFF);
         f.addAction(Intent.ACTION_SCREEN_ON);
         f.addAction(Intent.ACTION_USER_PRESENT);
@@ -418,6 +497,7 @@ public class MediaWatcher extends NotificationListenerService {
     private void shutDown() {
         if (registered) {
             stopWaiting();
+            endDawn();
             stopAwaitingSong();
             stopAwaitingLift();
             unregisterReceiver(screen);

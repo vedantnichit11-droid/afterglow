@@ -371,7 +371,9 @@ final class BoxView extends LinearLayout {
         snowing = christmas && snow != null;
         setSlow(slow);
         if (scheme != null && same(song.cover, cover.cover())) {
-            if (another && !art.arrive()) cover.again(); // the next song of the same album
+            if (!another) return;
+            cover.relight(); // the next song of the same album
+            if (!art.arrive()) cover.again();
             return;
         }
         cover.show(song.cover, scheme != null, another, Wear.of(song));

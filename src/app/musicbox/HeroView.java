@@ -21,7 +21,8 @@ final class HeroView extends ViewGroup implements BoxView.Controls {
 
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Path glass = new Path();
-    private final Ui ui;
+    private Ui ui;
+    private int behind;
     private BoxView box;
     private ClockView clock;
     private MessageIcons icons;
@@ -32,7 +33,7 @@ final class HeroView extends ViewGroup implements BoxView.Controls {
     /** @param song shown from the start: a sample first would fade over to it, seen as a flash when the theme changes */
     HeroView(Context c, Ui ui, Song song) {
         super(c);
-        this.ui = ui;
+        setUi(ui);
         this.song = song;
         setWillNotDraw(false);
         setContentDescription("Preview");
@@ -58,6 +59,16 @@ final class HeroView extends ViewGroup implements BoxView.Controls {
         box.setSlow(Prefs.is(c, Prefs.SAVER));
         addPicture(box, -1);
         rebuildClock();
+    }
+
+    void setUi(Ui u) {
+        ui = u;
+        setBehind(u.primaryContainer);
+    }
+
+    void setBehind(int color) {
+        behind = color;
+        invalidate();
     }
 
     void demo() { box.demo(); }
@@ -169,7 +180,7 @@ final class HeroView extends ViewGroup implements BoxView.Controls {
     }
 
     @Override protected void onDraw(Canvas canvas) {
-        canvas.drawColor(ui.primaryContainer);
+        canvas.drawColor(behind);
         drawPhone(canvas, ui.dark ? 0xFF2B2A2D : 0xFF3A393C, dp(EDGE_DP));
         drawPhone(canvas, 0xFF000000, 0);
     }

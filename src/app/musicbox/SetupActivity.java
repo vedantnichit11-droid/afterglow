@@ -1,0 +1,306 @@
+package app.musicbox;
+
+import android.app.Activity;
+import android.content.res.ColorStateList;
+import android.graphics.drawable.ColorDrawable;
+import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.RippleDrawable;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.view.Gravity;
+import android.view.View;
+import android.view.WindowInsetsController;
+import android.widget.FrameLayout;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+import android.window.OnBackInvokedCallback;
+import android.window.OnBackInvokedDispatcher;
+
+/** The first start: one permission after the other, and what each is for. */
+public class SetupActivity extends Activity {
+    static final String EXTRA_STEP = "step";
+    static final int START = 0, SONG = 1, ON_TOP = 2, AWAKE = 3, DONE = 4, BLOCKED = 5, UPDATES = 6;
+    /** Long enough to see the switch turn on before the next step comes. */
+    private static final long SEEN_MS = 650;
+
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private final Runnable next = this::next;
+    private final OnBackInvokedCallback back = this::back;
+    private boolean catchesBack;
+    private Ui ui;
+    private FrameLayout frame;
+    private M3Switch light;
+    private int step, first;
+    /** Whether this step was still to be allowed when it came up. */
+    private boolean missing;
+
+    @Override protected void onCreate(Bundle state) {
+        super.onCreate(state);
+        ui = new Ui(this);
+        getWindow().setBackgroundDrawable(new ColorDrawable(ui.surface));
+        frame = new FrameLayout(this);
+        frame.setFitsSystemWindows(true);
+        setContentView(frame);
+        WindowInsetsController system = getWindow().getInsetsController();
+        int bright = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+        if (system != null) system.setSystemBarsAppearance(ui.dark ? 0 : bright, bright);
+        first = getIntent().getIntExtra(EXTRA_STEP, START);
+        show(state == null ? first : state.getInt(EXTRA_STEP), false);
+    }
+
+    @Override protected void onSaveInstanceState(Bundle state) {
+        super.onSaveInstanceState(state);
+        state.putInt(EXTRA_STEP, step);
+    }
+
+    @Override protected void onResume() {
+        super.onResume();
+        look();
+    }
+
+    /** Android's question about staying awake is a window on top of this one. */
+    @Override public void onWindowFocusChanged(boolean focused) {
+        super.onWindowFocusChanged(focused);
+        if (focused) look();
+    }
+
+    @Override protected void onDestroy() {
+        handler.removeCallbacksAndMessages(null);
+        super.onDestroy();
+    }
+
+    private boolean isAllowed() {
+        return step == SONG || step == BLOCKED ? Allow.seesSongs(this) : step == ON_TOP ? Allow.opensByItself(this)
+                : step == AWAKE ? Allow.staysAwake(this) : step == UPDATES && Allow.installsUpdates(this);
+    }
+
+    /** Back from Android's page, perhaps with a yes. */
+    private void look() {
+        if (!missing || !isAllowed()) return;
+        missing = false;
+        if (light != null) light.setChecked(true);
+        handler.removeCallbacks(next);
+        handler.postDelayed(next, light != null ? SEEN_MS : 0);
+    }
+
+    private void next() {
+        if (step == DONE || step == UPDATES) {
+            finish();
+            return;
+        }
+        int to = step == BLOCKED ? ON_TOP : step + 1;
+        // Only what is still missing.
+        if (to == SONG && Allow.seesSongs(this)) to++;
+        if (to == ON_TOP && Allow.opensByItself(this)) to++;
+        if (to == AWAKE && (!Lift.isPossible(this) || Allow.staysAwake(this))) to++;
+        show(to, true);
+    }
+
+    private void back() {
+        show(step == BLOCKED ? SONG : step == DONE && !Lift.isPossible(this) ? ON_TOP : step - 1, false);
+    }
+
+    private void show(int which, boolean moves) {
+        handler.removeCallbacks(next);
+        step = which;
+        missing = !isAllowed();
+        light = null;
+        View page = page();
+        View old = frame.getChildAt(0);
+        frame.removeAllViews();
+        frame.addView(page, new FrameLayout.LayoutParams(-1, -1));
+        if (old != null) {
+            page.setAlpha(0);
+            page.setTranslationX(dp(moves ? 32 : -32));
+            page.animate().alpha(1).translationX(0).setDuration(300).setInterpolator(Motion.SOFT);
+        }
+        boolean catches = step != first;
+        if (catches != catchesBack) {
+            catchesBack = catches;
+            if (catches) getOnBackInvokedDispatcher().registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, back);
+            else getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(back);
+        }
+    }
+
+    // ---- the pages ----
+
+    private View page() {
+        LinearLayout col = new LinearLayout(this), bar = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        col.setPadding(dp(24), dp(40), dp(24), dp(16));
+        bar.setGravity(Gravity.CENTER_VERTICAL);
+        bar.setPadding(dp(12), dp(8), dp(24), dp(20));
+        switch (step) {
+            case START:
+                head(col, 0, "Set up Afterglow", "Android will ask you to allow a few things.");
+                row(col, R.drawable.ic_bell, "Notification access", "To see what's playing", 24);
+                row(col, R.drawable.ic_layers, "Appear on top", "To show it when the screen turns off", 8);
+                if (Lift.isPossible(this)) row(col, R.drawable.ic_lift, "Stay awake", "For Lift to show. Optional", 8);
+                buttons(bar, null, null, "Start", this::next);
+                break;
+            case SONG:
+                head(col, R.drawable.ic_bell, "See what's playing",
+                        "Afterglow gets the song from your music app's notification. It doesn't read your messages.");
+                toggle(col, "Afterglow", () -> Allow.toSeeSongs(this));
+                if (Allow.isFromPlayStore(this) || !missing) buttons(bar, "Back", this::back, open(), go(() -> Allow.toSeeSongs(this)));
+                else buttons(bar, "Can't turn it on?", () -> show(BLOCKED, true), open(), go(() -> Allow.toSeeSongs(this)));
+                break;
+            case BLOCKED:
+                head(col, R.drawable.ic_help, "Can't turn it on?", "Android blocks this at first for apps from outside the Play Store.");
+                line(col, "1.  Open App info", 24);
+                line(col, "2.  Tap \u22ee at the top", 12);
+                line(col, "3.  Tap Allow restricted settings", 12);
+                buttons(bar, "Back", this::back, "App info", () -> {
+                    Allow.appInfo(this);
+                    show(SONG, false); // that is where to go on afterwards
+                });
+                break;
+            case ON_TOP:
+                head(col, R.drawable.ic_layers, "Show it on the lock screen", "This lets your music appear when you turn the screen off.");
+                toggle(col, "Afterglow", () -> Allow.toOpenByItself(this));
+                buttons(bar, "Back", this::back, open(), go(() -> Allow.toOpenByItself(this)));
+                break;
+            case AWAKE:
+                head(col, R.drawable.ic_lift, "Pick up to see your music", "Your phone may put Afterglow to sleep after a few minutes. "
+                        + "Allow it to stay awake, so it notices when you pick up the phone.");
+                buttons(bar, missing ? "Skip" : "Back", missing ? () -> {
+                    Prefs.set(this, Prefs.AWAKE_SKIPPED, true);
+                    next();
+                } : this::back, missing ? "Allow" : "Next", go(() -> Allow.toStayAwake(this)));
+                break;
+            case UPDATES:
+                head(col, R.drawable.ic_update, "Allow updates", "Afterglow isn't in the Play Store, so it installs its own updates from GitHub. You choose when.");
+                toggle(col, "Allow from this source", () -> Allow.toInstallUpdates(this));
+                buttons(bar, "Later", this::finish, open(), go(() -> Allow.toInstallUpdates(this)));
+                break;
+            default:
+                head(col, R.drawable.ic_done, "You're all set", "Play a song, then press the power button.");
+                buttons(bar, null, null, "Done", this::next);
+        }
+        ScrollView scroll = new ScrollView(this);
+        scroll.setVerticalScrollBarEnabled(false);
+        scroll.addView(col);
+        LinearLayout all = new LinearLayout(this);
+        all.setOrientation(LinearLayout.VERTICAL);
+        all.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
+        all.addView(bar, new LinearLayout.LayoutParams(-1, -2));
+        return all;
+    }
+
+    private String open() { return missing ? "Open settings" : "Next"; }
+
+    private Runnable go(Runnable toSettings) { return missing ? toSettings : next; }
+
+    private void head(LinearLayout col, int icon, String name, String why) {
+        ImageView i = new ImageView(this);
+        if (icon == 0) {
+            i.setImageResource(R.drawable.ic_app);
+            i.setBackground(shape(0xFF000000, 14));
+            i.setClipToOutline(true);
+        } else {
+            i.setImageResource(icon);
+            i.setImageTintList(ColorStateList.valueOf(ui.primary));
+        }
+        int size = dp(icon == 0 ? 48 : 40);
+        col.addView(i, new LinearLayout.LayoutParams(size, size));
+        TextView t = text(name, 30, Fonts.REGULAR, ui.on);
+        t.setAccessibilityHeading(true);
+        add(col, t, 16);
+        TextView w = text(why, 16, Fonts.REGULAR, ui.quiet);
+        w.setLineSpacing(dp(3), 1);
+        add(col, w, 12);
+    }
+
+    private void row(LinearLayout col, int icon, String name, String why, int above) {
+        LinearLayout r = new LinearLayout(this), words = new LinearLayout(this);
+        r.setGravity(Gravity.CENTER_VERTICAL);
+        r.setPadding(0, dp(10), 0, dp(10));
+        ImageView i = new ImageView(this);
+        i.setImageResource(icon);
+        i.setImageTintList(ColorStateList.valueOf(ui.quiet));
+        r.addView(i, new LinearLayout.LayoutParams(dp(24), dp(24)));
+        words.setOrientation(LinearLayout.VERTICAL);
+        words.addView(text(name, 16, Fonts.REGULAR, ui.on));
+        words.addView(text(why, 14, Fonts.REGULAR, ui.quiet));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, 1);
+        lp.setMarginStart(dp(16));
+        r.addView(words, lp);
+        add(col, r, above);
+    }
+
+    /** Looks like the switch on Android's page, and shows how it stands there. */
+    private void toggle(LinearLayout col, String name, Runnable toSettings) {
+        LinearLayout r = new LinearLayout(this);
+        r.setGravity(Gravity.CENTER_VERTICAL);
+        r.setPadding(dp(20), dp(16), dp(20), dp(16));
+        r.setBackground(new RippleDrawable(ColorStateList.valueOf(Scheme.alpha(ui.on, 0x1F)), shape(ui.card, 24), null));
+        r.setClipToOutline(true);
+        ImageView i = new ImageView(this);
+        i.setImageResource(R.drawable.ic_app);
+        i.setBackground(shape(0xFF000000, 12));
+        i.setClipToOutline(true);
+        r.addView(i, new LinearLayout.LayoutParams(dp(40), dp(40)));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, 1);
+        lp.setMargins(dp(16), 0, dp(16), 0);
+        r.addView(text(name, 16, Fonts.REGULAR, ui.on), lp);
+        light = new M3Switch(this, ui, !missing);
+        light.setClickable(false);
+        light.setFocusable(false);
+        light.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        r.addView(light);
+        r.setOnClickListener(v -> toSettings.run());
+        add(col, r, 32);
+    }
+
+    private void line(LinearLayout col, String words, int above) { add(col, text(words, 16, Fonts.REGULAR, ui.on), above); }
+
+    private void buttons(LinearLayout bar, String left, Runnable onLeft, String right, Runnable onRight) {
+        if (left != null) bar.addView(button(left, false, onLeft));
+        bar.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1));
+        bar.addView(button(right, true, onRight));
+    }
+
+    private TextView button(String name, boolean filled, Runnable onClick) {
+        TextView t = text(name, 15, Fonts.MEDIUM, filled ? ui.onPrimary : ui.primary);
+        t.setGravity(Gravity.CENTER);
+        t.setMinHeight(dp(48));
+        t.setPadding(dp(filled ? 24 : 12), 0, dp(filled ? 24 : 12), 0);
+        t.setBackground(new RippleDrawable(ColorStateList.valueOf(Scheme.alpha(filled ? ui.onPrimary : ui.primary, 0x33)),
+                filled ? shape(ui.primary, 24) : null, filled ? null : shape(0xFFFFFFFF, 24)));
+        t.setAccessibilityDelegate(new View.AccessibilityDelegate() {
+            @Override public void onInitializeAccessibilityNodeInfo(View v, android.view.accessibility.AccessibilityNodeInfo i) {
+                super.onInitializeAccessibilityNodeInfo(v, i);
+                i.setClassName("android.widget.Button");
+            }
+        });
+        t.setOnClickListener(v -> onClick.run());
+        return t;
+    }
+
+    private void add(LinearLayout col, View v, int above) {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+        lp.topMargin = dp(above);
+        col.addView(v, lp);
+    }
+
+    private TextView text(String s, int sp, int weight, int color) {
+        TextView t = new TextView(this);
+        t.setText(s);
+        t.setTextSize(sp);
+        t.setTextColor(color);
+        t.setTypeface(Fonts.text(this, weight));
+        return t;
+    }
+
+    private GradientDrawable shape(int color, int corner) {
+        GradientDrawable d = new GradientDrawable();
+        d.setColor(color);
+        d.setCornerRadius(dp(corner));
+        return d;
+    }
+
+    private int dp(int v) { return Math.round(v * getResources().getDisplayMetrics().density); }
+}

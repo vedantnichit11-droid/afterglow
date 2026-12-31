@@ -1,11 +1,13 @@
 package app.musicbox;
 
+import android.animation.Animator;
+import android.animation.AnimatorListenerAdapter;
+import android.animation.ArgbEvaluator;
+import android.animation.ValueAnimator;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.app.StatusBarManager;
-import android.content.ActivityNotFoundException;
 import android.content.Intent;
-import android.content.pm.PackageManager;
 import android.content.res.ColorStateList;
 import android.graphics.Bitmap;
 import android.graphics.drawable.ColorDrawable;
@@ -16,17 +18,17 @@ import android.graphics.drawable.LayerDrawable;
 import android.graphics.drawable.RippleDrawable;
 import android.media.MediaMetadata;
 import android.media.session.MediaController;
-import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
-import android.provider.Settings;
 import android.service.quicksettings.TileService;
 import android.text.SpannableString;
 import android.text.style.BulletSpan;
 import android.view.Gravity;
 import android.view.HapticFeedbackConstants;
+import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewTreeObserver;
 import android.view.WindowInsetsController;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.widget.FrameLayout;
@@ -91,8 +93,10 @@ public class MainActivity extends Activity {
 
     private Ui ui;
     private HeroView hero;
+    private View page, picture;
+    private TextView hint;
     private TextView status;
-    private View permissions, access, blocked, overlay, update;
+    private View permissions, access, blocked, overlay, awake, update;
     private TextView versionLine;
     private static final int LOOK = 0, CLOCK = 1, CONTROLS = 2, SETTINGS = 3;
     private static final String[] TAB_NAMES = {"Look", "Clock", "Controls", "Settings"};
@@ -111,40 +115,110 @@ public class MainActivity extends Activity {
     private int tab;
     private TextView privacy;
     private AlertDialog popup;
+    /** The setup has already come up by itself. */
+    private boolean settingUp;
+    private static final int ALLOW_UPDATES = 1;
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
+        settingUp = state != null && state.getBoolean("setting_up");
         ui = new Ui(this);
         getWindow().setBackgroundDrawable(new ColorDrawable(ui.surface));
+        // On top of the page instead of in it, so it goes on undisturbed when a new theme brings a new page.
+        picture = picture();
+        page = page();
+        FrameLayout all = new FrameLayout(this);
+        all.addView(page);
+        all.addView(picture, new FrameLayout.LayoutParams(-1, -2));
+        setContentView(all);
+        showTab(state == null ? 0 : Math.min(state.getInt("tab"), SETTINGS)); // 3.13 had more tabs
+        if (state != null) scrollFirst(state.getInt("scroll"));
+        WindowInsetsController system = getWindow().getInsetsController();
+        int light = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+        if (system != null) system.setSystemBarsAppearance(ui.dark ? 0 : light, light);
+    }
 
+    /** Scrolls before the page is seen for the first time. */
+    private void scrollFirst(int to) {
+        ScrollView s = scroll;
+        s.getViewTreeObserver().addOnPreDrawListener(new ViewTreeObserver.OnPreDrawListener() {
+            @Override public boolean onPreDraw() {
+                s.getViewTreeObserver().removeOnPreDrawListener(this);
+                s.scrollTo(0, to);
+                return true;
+            }
+        });
+    }
+
+    /** Every part has the old colours, so a new page comes in under the old one, which fades away. */
+    private void changeTheme() {
+        View old = page;
+        FrameLayout all = (FrameLayout) old.getParent();
+        Ui before = ui;
+        int at = scroll.getScrollY();
+        ui = new Ui(this);
+        getWindow().setBackgroundDrawable(new ColorDrawable(ui.surface));
+        sampled = null; // the new covers have nothing yet
+        page = page();
+        page.setPadding(old.getPaddingLeft(), old.getPaddingTop(), old.getPaddingRight(), old.getPaddingBottom());
+        all.addView(page, 0);
+        page.requestApplyInsets();
+        showTab(tab);
+        scrollFirst(at);
+        refresh();
+        showUpdates();
+        hero.setUi(ui);
+        hero.setBehind(before.primaryContainer);
+
+        old.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+        old.setLayerType(View.LAYER_TYPE_HARDWARE, null);
+        Ui after = ui;
+        ArgbEvaluator mix = new ArgbEvaluator();
+        ValueAnimator fade = ValueAnimator.ofFloat(0, 1).setDuration(260);
+        fade.addUpdateListener(a -> {
+            float x = a.getAnimatedFraction();
+            old.setAlpha(1 - x);
+            if (ui != after) return; // yet another theme has taken over
+            hero.setBehind((int) mix.evaluate(x, before.primaryContainer, after.primaryContainer));
+            hint.setTextColor((int) mix.evaluate(x, before.onPrimary, after.onPrimary));
+            hint.setBackground(shape((int) mix.evaluate(x, before.primary, after.primary), 16, 16));
+        });
+        fade.addListener(new AnimatorListenerAdapter() {
+            @Override public void onAnimationEnd(Animator a) { all.removeView(old); }
+        });
+        // The first picture of a new page takes longest; the fade starts after it, so none of it is skipped.
+        all.postOnAnimation(() -> all.postOnAnimation(fade::start));
+    }
+
+    private View page() {
         status = text("", 13, Fonts.REGULAR, ui.quiet);
-        hero = new HeroView(this, ui, Song.of(MediaWatcher.current(this)));
-        hero.setOnClickListener(v -> startActivity(new Intent(this, BoxActivity.class)
-                .putExtra(BoxActivity.EXTRA_PREVIEW, true)));
-
         access = permission("Notification access", "To see the song and control the player", "Turn on",
-                () -> open(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_DETAIL_SETTINGS)
-                                .putExtra(Settings.EXTRA_NOTIFICATION_LISTENER_COMPONENT_NAME,
-                                        MediaWatcher.component(this).flattenToString()),
-                        new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)));
-        Uri app = Uri.parse("package:" + getPackageName());
+                () -> Allow.toSeeSongs(this));
         // Android blocks notification access for apps that didn't come from a store until this is allowed.
         blocked = permission("Is it blocked?", "Tap \u22ee at the top of App info, then Allow restricted settings", "App info",
-                () -> open(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, app), new Intent(Settings.ACTION_SETTINGS)));
-        overlay = permission("Appear on top", "To open when the screen turns off", "Turn on",
-                () -> open(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, app),
-                        new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION)));
-        permissions = group(access, blocked, overlay);
+                () -> Allow.appInfo(this));
+        overlay = permission("Appear on top", "To open when the screen turns off", "Turn on", () -> Allow.toOpenByItself(this));
+        awake = permission("Stay awake", "Or your phone puts Afterglow to sleep after a few minutes, and Lift to show stops", "Allow", () -> Allow.toStayAwake(this));
+        permissions = group(access, blocked, overlay, awake);
 
         // The picture stays put, so every change can be seen while it is made.
-        LinearLayout page = new LinearLayout(this);
+        LinearLayout page = new LinearLayout(this) {
+            @Override public boolean dispatchTouchEvent(MotionEvent e) { return MainActivity.this.page == this && super.dispatchTouchEvent(e); }
+        };
+        page.setBackgroundColor(ui.surface);
         page.setOrientation(LinearLayout.VERTICAL);
         page.setFitsSystemWindows(true);
         LinearLayout pinned = new LinearLayout(this);
         pinned.setOrientation(LinearLayout.VERTICAL);
         pinned.setPadding(dp(16), dp(8), dp(16), dp(10));
         add(pinned, header(), 0);
-        add(pinned, picture(), 12);
+        View room = new View(this) {
+            @Override protected void onMeasure(int w, int h) {
+                hero.measure(w, h);
+                setMeasuredDimension(hero.getMeasuredWidth(), hero.getMeasuredHeight());
+            }
+        };
+        add(pinned, room, 12);
         add(pinned, tabs(), 4);
         page.addView(pinned, new LinearLayout.LayoutParams(-1, -2));
 
@@ -236,17 +310,16 @@ public class MainActivity extends Activity {
         scroll.setVerticalFadingEdgeEnabled(true);
         scroll.addView(col);
         page.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
-        setContentView(page);
-        showTab(state == null ? 0 : Math.min(state.getInt("tab"), SETTINGS)); // 3.13 had more tabs
-        if (state != null) scroll.post(() -> scroll.scrollTo(0, state.getInt("scroll")));
-        WindowInsetsController system = getWindow().getInsetsController();
-        int light = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
-        if (system != null) system.setSystemBarsAppearance(ui.dark ? 0 : light, light);
+        page.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
+            picture.setTranslationY(pinned.getTop() + room.getTop());
+        });
+        return page;
     }
 
     @Override protected void onSaveInstanceState(Bundle state) {
         super.onSaveInstanceState(state);
         state.putInt("tab", tab);
+        state.putBoolean("setting_up", settingUp);
         state.putInt("scroll", scroll.getScrollY());
     }
 
@@ -307,15 +380,25 @@ public class MainActivity extends Activity {
         enabled.setChecked(Prefs.is(this, Prefs.ENABLED));
         boolean added = Prefs.is(this, Prefs.TILE_ADDED);
         quick.show(added, added ? "Added" : "Tap to add");
-        boolean a = MediaWatcher.hasAccess(this), o = Settings.canDrawOverlays(this);
+        boolean a = Allow.seesSongs(this), o = Allow.opensByItself(this);
         access.setVisibility(a ? View.GONE : View.VISIBLE);
-        blocked.setVisibility(a || isFromPlayStore() ? View.GONE : View.VISIBLE);
+        blocked.setVisibility(a || Allow.isFromPlayStore(this) ? View.GONE : View.VISIBLE);
         overlay.setVisibility(o ? View.GONE : View.VISIBLE);
-        permissions.setVisibility(a && o ? View.GONE : View.VISIBLE);
+        boolean sleeps = a && o && Lift.isPossible(this) && Prefs.is(this, Prefs.LIFT)
+                && !Prefs.is(this, Prefs.AWAKE_SKIPPED) && !Allow.staysAwake(this);
+        awake.setVisibility(sleeps ? View.VISIBLE : View.GONE);
+        permissions.setVisibility(a && o && !sleeps ? View.GONE : View.VISIBLE);
         status.setText(!a || !o ? "Turn on the permissions below"
                 : Prefs.is(this, Prefs.ENABLED) ? "Play a song, then press power"
                 : "Turned off");
-        if (!a || !o) return;
+        if (!a || !o) {
+            // Whoever leaves the setup finds the same things to turn on here.
+            if (!settingUp && !Prefs.is(this, Prefs.GUIDE_SEEN)) {
+                settingUp = true;
+                startActivity(new Intent(this, SetupActivity.class));
+            }
+            return;
+        }
         if (!Prefs.is(this, Prefs.GUIDE_SEEN)) {
             Prefs.setNewsSeen(this, Updater.self(this).getLongVersionCode()); // all of it is new to them
             showGuide();
@@ -357,9 +440,13 @@ public class MainActivity extends Activity {
     }
 
     private View picture() {
+        hero = new HeroView(this, ui, Song.of(MediaWatcher.current(this)));
+        hero.setOnClickListener(v -> startActivity(new Intent(this, BoxActivity.class)
+                .putExtra(BoxActivity.EXTRA_PREVIEW, true)));
         FrameLayout f = new FrameLayout(this);
+        f.setPadding(dp(16), 0, dp(16), 0);
         f.addView(hero, new FrameLayout.LayoutParams(-1, -2));
-        TextView hint = text("Preview", 13, Fonts.BOLD, ui.onPrimary);
+        hint = text("Preview", 13, Fonts.BOLD, ui.onPrimary);
         hint.setPadding(dp(13), dp(7), dp(13), dp(7));
         hint.setBackground(shape(ui.primary, 16, 16));
         FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.END);
@@ -590,7 +677,7 @@ public class MainActivity extends Activity {
         coverLight.setPadding(dp(6), dp(6), dp(6), 0);
         col.addView(coverLight);
         mark(covers, Prefs.cover(this));
-        showSamples(null);
+        showSamples(lastCover);
         animation = new Tile(R.drawable.ic_animation, "Animation");
         animation.view.setMinimumHeight(dp(64));
         animation.view.setOnClickListener(v -> {
@@ -628,7 +715,7 @@ public class MainActivity extends Activity {
         LinearLayout[] all = pictures(col, Ui.THEME_NAMES, " theme", 4, 84, n -> new Swatch(this, n), n -> {
             if (n == Prefs.theme(this)) return;
             Prefs.setTheme(this, n);
-            recreate(); // every part has the old colours
+            changeTheme();
         });
         mark(all, Prefs.theme(this));
         return col;
@@ -842,6 +929,10 @@ public class MainActivity extends Activity {
             Prefs.set(this, key, !Prefs.is(this, key));
             t.show(Prefs.is(this, key), detail);
             hero.refresh();
+            if (Prefs.LIFT.equals(key)) {
+                Prefs.set(this, Prefs.AWAKE_SKIPPED, false);
+                refresh(); // it can't work without staying awake
+            }
         });
         return t;
     }
@@ -895,33 +986,20 @@ public class MainActivity extends Activity {
         return r;
     }
 
-    /** Not every phone has the exact settings page. */
-    private void open(Intent page, Intent otherwise) {
-        try {
-            startActivity(page);
-        } catch (ActivityNotFoundException | SecurityException e) {
-            startActivity(otherwise);
-        }
-    }
-
-    private boolean isFromPlayStore() {
-        try {
-            return "com.android.vending".equals(
-                    getPackageManager().getInstallSourceInfo(getPackageName()).getInstallingPackageName());
-        } catch (PackageManager.NameNotFoundException e) {
-            return false;
-        }
-    }
-
     /** For the first start: only what can't be guessed. */
     private void showGuide() {
         Prefs.set(this, Prefs.GUIDE_SEEN, true);
+        showPopup(shortGuide(), "Got it");
+    }
+
+    private View shortGuide() {
         LinearLayout col = popupColumn("How it works");
-        addGestures(col);
-        col.addView(item(R.drawable.ic_lyrics, "Tap the cover", "It turns over to the lyrics, which come from lrclib.net"));
-        addBattery(col);
-        addTip(col, "There is more in Settings, under User guide.");
-        showPopup(col, "Got it");
+        col.addView(item(R.drawable.ic_note, "Swipe the cover", "Next or previous song"));
+        col.addView(item(R.drawable.ic_lyrics, "Tap the cover", "Lyrics, from lrclib.net"));
+        col.addView(item(R.drawable.ic_volume, "Slide up or down", "Brightness left, volume right"));
+        col.addView(item(R.drawable.ic_power, "Tap the black part", "To your lock screen"));
+        addTip(col, "More in Settings, under User guide.");
+        return col;
     }
 
     private void showWholeGuide() { showPopup(wholeGuide(), "Close"); }
@@ -937,7 +1015,7 @@ public class MainActivity extends Activity {
         col.addView(item(R.drawable.ic_palette, "Style", "Filled, Outlined, or one big Cover"));
         col.addView(item(R.drawable.ic_disc, "Covers that move", "Soft scallop and CD turn while music plays. Glass edge shines once for each new song. "
                 + "On CD case only the disc slides out, and the lid mirrors a window. Animation turns it all off"));
-        col.addView(item(R.drawable.ic_halo, "Every CD has a past", "Scratches, a fingerprint, a crooked booklet. Each album has its own, and keeps them"));
+        col.addView(item(R.drawable.ic_halo, "Every CD has a past", "Scratches, a fingerprint, a crooked booklet. Each album has its own, and keeps them. Only the light on it is new with every song"));
         col.addView(item(R.drawable.ic_lyrics, "Lyrics", "In Cover style, tap the cover to turn it over. Many songs light up word by word. Drag to look ahead, and it finds its way back. Swipe there for the next song, and with a CD or its case the disc rolls away"));
 
         addPart(col, "Clock");
@@ -952,7 +1030,8 @@ public class MainActivity extends Activity {
         addBattery(col);
         col.addView(item(R.drawable.ic_bolt, "When the battery runs low", "Under 30%, tap the line below your music to save until you charge. Under 10%, Afterglow saves by itself. "
                 + "Save when low turns that off"));
-        if (Lift.isPossible(this)) col.addView(item(R.drawable.ic_lift, "Lift to show", "Pick up your phone and your music is there, paused songs too"));
+        if (Lift.isPossible(this)) col.addView(item(R.drawable.ic_lift, "Lift to show", "Pick up your phone and your music is there, paused songs too, also lying in bed. "
+                + "If it stops after a few minutes, allow Stay awake in Settings"));
         col.addView(item(R.drawable.ic_bright, "Theme", "Eight colour schemes for this app"));
         col.addView(item(R.drawable.ic_update, "Updates", "A small icon on the black screen says when there is a new version. To look yourself, tap the version at the bottom"));
         addTip(col, "Play a Christmas song. Just try it.");
@@ -981,7 +1060,7 @@ public class MainActivity extends Activity {
     }
 
     private void addBattery(LinearLayout col) {
-        col.addView(item(R.drawable.ic_leaf, "Save more battery", "Auto off turns it black after a while"));
+        col.addView(item(R.drawable.ic_leaf, "Save more battery", "Auto off turns the screen off after a while. Energy saver makes it slower and dimmer"));
         String name = "Quick button", why = "On and off, next to Wi-Fi and torch";
         col.addView(Prefs.is(this, Prefs.TILE_ADDED) ? item(R.drawable.ic_tile, name, why)
                 : action(R.drawable.ic_tile, name, why, "Add", () -> {
@@ -994,11 +1073,11 @@ public class MainActivity extends Activity {
     private void showNews() {
         Prefs.setNewsSeen(this, Updater.self(this).getLongVersionCode());
         LinearLayout col = popupColumn("New in " + Updater.self(this).versionName);
-        if (Lift.isPossible(this)) col.addView(item(R.drawable.ic_lift, "Lift to show, fixed", "Faster, still works when the phone has been lying around, and a shake is far less likely to set it off"));
-        col.addView(item(R.drawable.ic_note, "Swipes that stick", "Skip a song, and the old one doesn't come back any more"));
-        col.addView(item(R.drawable.ic_clock, "Three new clocks", "Light, Straight and One bit. Elegant and Half words are gone"));
-        col.addView(item(R.drawable.ic_leaf, "Help with a low battery", "Under 30% you can save with one tap. Under 10% it saves by itself, unless you turn that off"));
-        col.addView(item(R.drawable.ic_update, "Updates say hello", "A small icon on the black screen when there is a new version"));
+        col.addView(item(R.drawable.ic_disc, "A more real CD", "The case too. And every song's CD catches the light its own way"));
+        if (Lift.isPossible(this)) col.addView(item(R.drawable.ic_lift, "Lift to show, faster", "Also works lying in bed. If it stops after a while, allow Stay awake in Settings"));
+        col.addView(item(R.drawable.ic_leaf, "Really off", "Once your music goes dark, the screen switches off. Before, it stayed on, only black"));
+        col.addView(item(R.drawable.ic_palette, "Themes fade in", "No more flashing when you change one"));
+        col.addView(item(R.drawable.ic_help, "Easier to set up", "One step at a time, for your friends and your next phone"));
         showPopup(col, "Got it");
     }
 
@@ -1035,17 +1114,21 @@ public class MainActivity extends Activity {
             t.setPadding(dp(16), dp(6), dp(16), dp(6));
             col.addView(t);
         }
-        boolean allowed = getPackageManager().canRequestPackageInstalls();
-        TextView note = text(allowed ? "Downloads " + Math.max(1, r.size / 1_000) + " KB from GitHub. Your settings stay as they are."
-                : "First, let Afterglow install its own updates on the next page. Then come back and tap See again.",
+        TextView note = text("Downloads " + Math.max(1, r.size / 1_000) + " KB from GitHub. Your settings stay as they are.",
                 13, Fonts.REGULAR, ui.quiet);
         note.setPadding(dp(16), dp(10), dp(16), 0);
         col.addView(note);
-        showPopup(col, allowed ? "Update" : "Continue", "Later", () -> {
-            if (allowed) Updater.install(this);
-            else open(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + getPackageName())),
-                    new Intent(Settings.ACTION_SECURITY_SETTINGS));
+        showPopup(col, "Update", "Later", () -> {
+            if (Allow.installsUpdates(this)) Updater.install(this);
+            else startActivityForResult(new Intent(this, SetupActivity.class).putExtra(SetupActivity.EXTRA_STEP, SetupActivity.UPDATES), ALLOW_UPDATES);
         });
+    }
+
+    @Override protected void onActivityResult(int asked, int result, Intent data) {
+        super.onActivityResult(asked, result, data);
+        if (asked == ALLOW_UPDATES && Allow.installsUpdates(this) && Updater.newer != null && Updater.state == Updater.IDLE) {
+            Updater.install(this); // they had already tapped Update
+        }
     }
 
     private LinearLayout popupColumn(String name) {
@@ -1060,9 +1143,16 @@ public class MainActivity extends Activity {
 
     private void showPopup(View content, String button) { showPopup(content, button, null, () -> {}); }
 
+    /** Never higher than two thirds of the screen with its buttons; the rest can be scrolled to. */
     private void showPopup(View content, String button, String other, Runnable onClick) {
         if (popup != null) popup.dismiss();
-        ScrollView s = new ScrollView(this);
+        int most = getResources().getDisplayMetrics().heightPixels * 2 / 3;
+        ScrollView s = new ScrollView(this) {
+            @Override protected void onMeasure(int w, int h) {
+                int room = Math.min(most - dp(64), MeasureSpec.getMode(h) == MeasureSpec.UNSPECIFIED ? Integer.MAX_VALUE : MeasureSpec.getSize(h));
+                super.onMeasure(w, MeasureSpec.makeMeasureSpec(room, MeasureSpec.AT_MOST));
+            }
+        };
         s.addView(content);
         popup = new AlertDialog.Builder(this).setView(s).setPositiveButton(button, (d, which) -> onClick.run())
                 .setNegativeButton(other, null).create();
