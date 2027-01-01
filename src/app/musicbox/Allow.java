@@ -3,6 +3,7 @@ package app.musicbox;
 import android.Manifest;
 import android.annotation.SuppressLint;
 import android.app.Activity;
+import android.app.role.RoleManager;
 import android.content.ActivityNotFoundException;
 import android.content.ComponentName;
 import android.content.Context;
@@ -27,7 +28,7 @@ final class Allow {
     /** The store's copy comes without it. */
     static boolean mayOpenInstantly(Context c) {
         try {
-            c.getPackageManager().getServiceInfo(new ComponentName(c, Cover.class), PackageManager.ComponentInfoFlags.of(0));
+            c.getPackageManager().getServiceInfo(new ComponentName(c, Assistant.class), PackageManager.ComponentInfoFlags.of(0));
             return true;
         } catch (PackageManager.NameNotFoundException e) {
             return false;
@@ -35,17 +36,27 @@ final class Allow {
     }
 
     static boolean opensInstantly(Context c) {
-        String on = Settings.Secure.getString(c.getContentResolver(), Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
-        if (on == null) return false;
-        ComponentName cover = new ComponentName(c, Cover.class);
-        for (String name : on.split(":")) if (cover.equals(ComponentName.unflattenFromString(name))) return true;
-        return false;
+        return c.getSystemService(RoleManager.class).isRoleHeld(RoleManager.ROLE_ASSISTANT);
     }
 
-    /** Only a list: Android keeps the page of a single service to itself. */
-    static void toOpenInstantly(Activity a) { open(a, new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)); }
+    /** Where the phone's digital assistant is chosen. An app can't ask for that itself, nor give it back. */
+    static void toOpenInstantly(Activity a) {
+        open(a, new Intent(Settings.ACTION_VOICE_INPUT_SETTINGS), new Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS));
+    }
 
     static boolean installsUpdates(Context c) { return c.getPackageManager().canRequestPackageInstalls(); }
+
+    /** Only the copy that updates itself has something to tell. */
+    static boolean mayNotify(Context c) { return Updater.isPossible(c) && Updater.asksFor(c, Manifest.permission.POST_NOTIFICATIONS); }
+
+    static boolean notifies(Context c) { return c.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED; }
+
+    /** Xiaomi has a page of its own for what it blocks, such as showing on the lock screen. Others have it in App info, if at all. */
+    static void toShowOnLockScreen(Activity a) {
+        open(a, new Intent("miui.intent.action.APP_PERM_EDITOR")
+                .setClassName("com.miui.securitycenter", "com.miui.permcenter.permissions.PermissionsEditorActivity")
+                .putExtra("extra_pkgname", a.getPackageName()));
+    }
 
     static void toSeeSongs(Activity a) {
         open(a, new Intent(Settings.ACTION_NOTIFICATION_LISTENER_DETAIL_SETTINGS)

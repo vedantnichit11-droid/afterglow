@@ -96,7 +96,7 @@ public class MainActivity extends Activity {
     private View page, picture;
     private TextView hint;
     private TextView status;
-    private View permissions, access, blocked, overlay, awake, update;
+    private View permissions, access, blocked, overlay, awake, keptOff, update;
     private TextView versionLine;
     private static final int LOOK = 0, CLOCK = 1, CONTROLS = 2, SETTINGS = 3;
     private static final String[] TAB_NAMES = {"Look", "Clock", "Controls", "Settings"};
@@ -229,6 +229,10 @@ public class MainActivity extends Activity {
         update = group(action(R.drawable.ic_update, "", "", "See", this::showUpdate));
         add(col, update, 0);
         ((LinearLayout.LayoutParams) update.getLayoutParams()).bottomMargin = dp(12);
+        keptOff = group(permission("Blocked on the lock screen?", "It looks like your phone keeps Afterglow off it. Allow Show on Lock screen",
+                "Open", () -> Allow.toShowOnLockScreen(this)));
+        add(col, keptOff, 0);
+        ((LinearLayout.LayoutParams) keptOff.getLayoutParams()).bottomMargin = dp(12);
         // Things to compare come first, so they fit on one screen with the picture.
         add(col, permissions, 0);
         ((LinearLayout.LayoutParams) permissions.getLayoutParams()).bottomMargin = dp(12);
@@ -343,8 +347,9 @@ public class MainActivity extends Activity {
         handler.post(follow);
         liven();
         if (Updater.isPossible(this)) {
+            Updater.cameBack();
             Updater.listener = this::showUpdates;
-            Updater.lookDaily(this);
+            Updater.lookNow(this);
         }
         showUpdates();
     }
@@ -402,6 +407,7 @@ public class MainActivity extends Activity {
         overlay.setVisibility(o ? View.GONE : View.VISIBLE);
         boolean sleeps = a && o && !Prefs.is(this, Prefs.AWAKE_SKIPPED) && !Allow.staysAwake(this);
         awake.setVisibility(sleeps ? View.VISIBLE : View.GONE);
+        keptOff.setVisibility(a && o && Prefs.is(this, Prefs.KEPT_OFF) ? View.VISIBLE : View.GONE);
         permissions.setVisibility(a && o && !sleeps ? View.GONE : View.VISIBLE);
         status.setText(!a || !o ? "Turn on the permissions below"
                 : Prefs.is(this, Prefs.ENABLED) ? "Play a song, then press power"
@@ -419,9 +425,9 @@ public class MainActivity extends Activity {
             showGuide();
         } else if (Prefs.newsSeen(this) < Updater.self(this).getLongVersionCode()) {
             showNews();
-        } else if ((popup == null || !popup.isShowing()) && Allow.mayOpenInstantly(this) && !Allow.opensInstantly(this)
-                && !Prefs.is(this, Prefs.INSTANT_ASKED)) {
-            offerInstant(); // once, after an update
+        } else if (popup == null || !popup.isShowing()) { // once each, after an update
+            if (Allow.mayOpenInstantly(this) && !Allow.opensInstantly(this) && !Prefs.is(this, Prefs.INSTANT_ASKED)) offer(SetupActivity.INSTANT);
+            else if (Allow.mayNotify(this) && !Allow.notifies(this) && !Prefs.is(this, Prefs.NOTIFY_ASKED)) offer(SetupActivity.NOTIFY);
         }
     }
 
@@ -988,16 +994,15 @@ public class MainActivity extends Activity {
     private Tile instant() {
         instant = new Tile(R.drawable.ic_layers, "Instant open");
         instant.view.setOnClickListener(v -> {
-            if (!Allow.opensInstantly(this)) offerInstant();
-            else if (Cover.turnOff()) showInstant(false);
-            else Allow.toOpenInstantly(this); // Android hasn't started it
+            if (!Allow.opensInstantly(this)) offer(SetupActivity.INSTANT);
+            else Allow.toOpenInstantly(this); // to choose another assistant
         });
         return instant;
     }
 
     /** What it is, and how to turn it on. */
-    private void offerInstant() {
-        startActivity(new Intent(this, SetupActivity.class).putExtra(SetupActivity.EXTRA_STEP, SetupActivity.INSTANT));
+    private void offer(int step) {
+        startActivity(new Intent(this, SetupActivity.class).putExtra(SetupActivity.EXTRA_STEP, step));
     }
 
     private void showInstant(boolean on) { instant.show(on, on ? "Faster, no flash" : "Off"); }
@@ -1084,8 +1089,9 @@ public class MainActivity extends Activity {
         col.addView(item(R.drawable.ic_bright, "Theme", "Eight colour schemes for this app"));
         col.addView(item(R.drawable.ic_animation, "Opening", "How your music comes in: Glow, Light, Turn, or none"));
         if (Allow.mayOpenInstantly(this)) col.addView(item(R.drawable.ic_layers, "Instant open", "Covers the lock screen while Afterglow opens, so it's faster and doesn't flash. "
-                + "Tap it in Settings, and it shows you how. It needs accessibility access. If a bank app complains, turn it off"));
-        col.addView(item(R.drawable.ic_update, "Updates", "A small icon on the black screen says when there is a new version. To look yourself, tap the version at the bottom"));
+                + "Tap it in Settings, and it shows you how. It takes the place of your digital assistant, like Gemini"));
+        col.addView(item(R.drawable.ic_update, "Updates", "You get a notification, if you allowed it, and a small icon on the black screen. To look yourself, tap the version at the bottom"));
+        col.addView(item(R.drawable.ic_help, "Only your lock screen?", "Some phones keep apps off it. After a few tries, this app shows you where to allow it"));
         addTip(col, "Play a Christmas song. Just try it.");
         return col;
     }
@@ -1125,11 +1131,10 @@ public class MainActivity extends Activity {
     private void showNews() {
         Prefs.setNewsSeen(this, Updater.self(this).getLongVersionCode());
         LinearLayout col = popupColumn("New in " + Updater.self(this).versionName);
-        col.addView(item(R.drawable.ic_animation, "A new way in", "Your music opens with an animation. Pick one in Settings, under Opening"));
-        if (Allow.mayOpenInstantly(this)) col.addView(item(R.drawable.ic_layers, "Instant open", "Your music comes up sooner, and the lock screen never flashes first. You choose"));
-        col.addView(item(R.drawable.ic_lyrics, "The right lyrics", "Some songs showed the words of another one"));
-        col.addView(item(R.drawable.ic_pause, "Every tap counts", "Pause and the cover react the first time"));
-        col.addView(item(R.drawable.ic_date, "Date, or no date", "Your choice, in Clock"));
+        if (Allow.mayOpenInstantly(this)) col.addView(item(R.drawable.ic_layers, "A new Instant open", "Works without accessibility, which some bank apps don't like. Had it on? Turn it on again"));
+        if (Allow.mayNotify(this)) col.addView(item(R.drawable.ic_bell, "Hear about updates", "A notification when there's a new version, if you like"));
+        col.addView(item(R.drawable.ic_forward, "Android Auto", "Your music also opens with a car connected"));
+        col.addView(item(R.drawable.ic_help, "Not on your lock screen?", "If your phone blocks it, the app shows you where to allow it"));
         showPopup(col, "Got it");
     }
 
@@ -1140,6 +1145,7 @@ public class MainActivity extends Activity {
         Release r = possible ? Updater.newer : null;
         update.setVisibility(r == null ? View.GONE : View.VISIBLE);
         if (r != null) {
+            Updater.untell(this);
             if (!r.version.equals(Prefs.updateSeen(this))) Prefs.setUpdateSeen(this, r.version);
             LinearLayout card = (LinearLayout) ((LinearLayout) update).getChildAt(0), words = (LinearLayout) card.getChildAt(1);
             ((TextView) words.getChildAt(0)).setText("Afterglow " + r.version + " is here");

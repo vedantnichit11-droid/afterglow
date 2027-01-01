@@ -45,14 +45,15 @@ It works with any music app that shows the usual Android media controls. Open Af
 | Notification access | To see which song is playing and control it |
 | Appear on top (display over other apps) | To open by itself when the screen turns off |
 | Stay awake (unrestricted battery use) | Recommended. Without it, some phones put Afterglow to sleep, and it no longer opens when the screen turns off or you pick up the phone |
-| Accessibility | Only if you turn on **Instant open**. It covers the lock screen while Afterglow opens. It never reads your screen |
+| Digital assistant | Only if you turn on **Instant open**. It covers the lock screen while Afterglow opens. It doesn't listen and never reads your screen |
+| Notifications | Only if you want to hear about new versions. Afterglow sends nothing else |
 | Install unknown apps | Only if you update from inside the app. It asks the first time |
 
 If Android says a setting is restricted, open **Settings → Apps → Afterglow**, tap **⋮** and choose **Allow restricted settings**. That's only there once you've tried to turn the permission on. The app shows you the way, too.
 
 ## Update
 
-From 3.11 on, open Afterglow and tap **See** when a new version is there. A small icon on the black screen tells you about it. You can also look for one under **Settings → Check for updates**. Your settings stay as they are.
+From 3.11 on, open Afterglow. It looks for a new version by itself. If there is one, tap **See**. You also get a notification, if you allowed it in the setup, and a small icon on the black screen. You can also look for one under **Settings → Check for updates**. Your settings stay as they are. Only **Instant open** has to be turned on once more when you come from 3.19, because it works in a new way.
 
 On 3.10 or older, download the APK above once more and install it over the old one.
 
@@ -86,7 +87,7 @@ Open Afterglow. It has four tabs, and most changes show in the preview at the to
 - **Controls:** the progress bar and its size (Slim, Normal or Bold), the song times (Time left, Full length or Hidden), and the buttons.
 - **Settings:** brightness, battery (**Auto off**, **Energy saver**), the app's theme, Lift to show, the **Opening** animation (Glow, Light, Turn or none), **Instant open**, updates, and a quick button to turn Afterglow on and off next to Wi-Fi and the torch.
 
-**Instant open** is for when you still see your lock screen for a moment before your music. It covers the lock screen while Afterglow opens, which is also faster. The app asks once whether you want it, and shows you how to turn it on. Until then it's off, because it needs accessibility access, and Android will warn you about that. Some bank apps don't open while it's on. Tap it again to turn it off.
+**Instant open** is for when you still see your lock screen for a moment before your music. It covers the lock screen while Afterglow opens, which is also faster. The app asks once whether you want it, and shows you how to turn it on. Until then it's off, because Android only lets the phone's digital assistant draw there: Afterglow takes the place of Google or Gemini, and holding the side button opens Afterglow. To go back, tap it again and choose your old assistant.
 
 And play a Christmas song some time. Just try it.
 
@@ -112,14 +113,18 @@ When the battery runs low, Afterglow helps:
 
 If Afterglow sometimes doesn't open, or Lift to show stops working after a while, your phone is putting Afterglow to sleep. Allow **Stay awake** in Afterglow's Settings. That's the same as the phone's own **Settings → Apps → Afterglow → Battery → Unrestricted**.
 
+If you only ever see your lock screen, your phone may keep apps off it. Xiaomi, Redmi and Poco phones often do. Afterglow notices after a few tries and shows **Blocked on the lock screen?** in the app. Tap **Open** and allow **Show on Lock screen**.
+
+With your phone connected to **Android Auto**, Afterglow opens on your phone as usual.
+
 ## Privacy
 
 - Afterglow goes online for three things only:
   - **Lyrics,** only once you turn the cover over to them. It then sends the song's title, artist, album and length to [lrclib.net](https://lrclib.net).
-  - **Updates,** at most once a day by itself, or when you ask. It asks GitHub for the newest version and sends nothing about you or your music.
+  - **Updates,** when you open the app, every few hours while you use the black screen, or when you ask. It asks GitHub for the newest version and sends nothing about you or your music.
   - **An anonymous count** of how many people use Afterglow, at most every 10 minutes while your music shows. It sends the app's version and whether it's the first time that day. No ID, no name, no song. Only totals are kept, on Cloudflare.
 - Afterglow never reads what your notifications say.
-- **Instant open** uses accessibility access only to draw above the lock screen. It doesn't ask Android to see what's on your screen, and it gets no events from other apps.
+- **Instant open** makes Afterglow the phone's digital assistant, only to draw above the lock screen. It doesn't listen, and it tells Android not to hand it what's on your screen.
 
 ## Build it yourself
 

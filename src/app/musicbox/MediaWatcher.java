@@ -108,7 +108,7 @@ public class MediaWatcher extends NotificationListenerService {
 
     /** Runs once each time the phone goes to sleep or wakes, whichever signal comes first. */
     private void checkScreen() {
-        boolean nowAsleep = !getSystemService(PowerManager.class).isInteractive();
+        boolean nowAsleep = Car.isPhoneAsleep(this);
         if (nowAsleep == asleep) return;
         asleep = nowAsleep;
         if (nowAsleep) {
@@ -119,13 +119,36 @@ public class MediaWatcher extends NotificationListenerService {
             stopAwaitingSong();
             if (dawning) return; // still black, and still waiting to be picked up
             stopAwaitingLift();
-            if (!waiting) return;
+            if (!waiting) {
+                if (Car.isConnected()) BoxActivity.screenCameOn();
+                return;
+            }
             // Someone turned the screen on before the box was lit: leave them alone.
             stopWaiting();
             BoxActivity.close();
             Cover.drop();
         }
     }
+
+    private Car car;
+
+    /** With a car, sleep is told apart in another way. Nothing may light up only because one came or went. */
+    private void carChanged() {
+        if (!registered) return;
+        if (asleep || !Car.isPhoneAsleep(this)) {
+            checkScreen();
+            return;
+        }
+        asleep = true;
+        asleepAt = SystemClock.elapsedRealtime();
+        awaitLift();
+    }
+
+    /** The box no longer keeps watch for pockets: if the screen is dark now, the phone is asleep. */
+    static void lookAgain() { if (Car.isConnected() && instance != null && instance.registered) instance.checkScreen(); }
+
+    /** With a car, a dark screen may also mean that the phone is at someone's ear. Then the box opens only once it is locked. */
+    private boolean unsure;
 
     /** Lights the screen once the phone is locked and the box is ready behind the dark screen. */
     private final Runnable lightWhenReady = new Runnable() {
@@ -134,7 +157,12 @@ public class MediaWatcher extends NotificationListenerService {
             // Lighting up before the lock kicks in would leave the phone unlocked behind the box.
             boolean locked = km.isKeyguardLocked() || !km.isKeyguardSecure();
             long waited = SystemClock.elapsedRealtime() - screenOffAt;
-            if (locked && (isLockScreenThere() || waited > 1_500) && BoxActivity.isReady(waited > 600)) {
+            if (locked && unsure) {
+                unsure = false;
+                openBox();
+            }
+            if (locked && (isLockScreenThere() || waited > 1_500) && BoxActivity.isReady(waited > 600)
+                    && (!Cover.isComing() || waited > 1_000)) {
                 // First of all: woken while it is still locking, the lock screen leaves in half the time.
                 boolean struck = BoxActivity.isBehindLockScreen();
                 if (struck) Spark.strike(MediaWatcher.this);
@@ -143,6 +171,8 @@ public class MediaWatcher extends NotificationListenerService {
                 stopWaiting();
                 BoxActivity.lightUp();
                 if (!struck) openBox();
+                handler.removeCallbacks(blocked);
+                if (km.isKeyguardLocked()) handler.postDelayed(blocked, ARRIVES_MS);
             } else if (waited < LOCK_WAIT_MS) {
                 handler.postDelayed(this, waited < 1_500 ? 8 : 150);
             } else {
@@ -154,6 +184,26 @@ public class MediaWatcher extends NotificationListenerService {
             }
         }
     };
+
+    /** Some phones, Xiaomi's for one, keep apps off the lock screen until that is allowed, and don't say so. The screen may stay dark then. */
+    private static final long ARRIVES_MS = 4_000;
+    private static final int BLOCKED_TIMES = 3;
+    private int notArrived;
+    private final Runnable blocked = () -> {
+        if (!getSystemService(KeyguardManager.class).isKeyguardLocked() || ++notArrived < BLOCKED_TIMES) return;
+        Log.i(TAG, "the phone seems to keep the box off the lock screen");
+        Prefs.set(this, Prefs.KEPT_OFF, true);
+    };
+
+    /** The box has the focus. While the phone is locked, it only gets that in front of the lock screen: so it may be there. */
+    static void boxIsSeen(Context c) {
+        if (!c.getSystemService(KeyguardManager.class).isKeyguardLocked()) return;
+        if (instance != null) {
+            instance.handler.removeCallbacks(instance.blocked);
+            instance.notArrived = 0;
+        }
+        if (Prefs.is(c, Prefs.KEPT_OFF)) Prefs.set(c, Prefs.KEPT_OFF, false);
+    }
 
     private void onScreenOff() {
         // Screen turned off while the box was up: the user wants it off, until they pick the phone up again.
@@ -369,7 +419,9 @@ public class MediaWatcher extends NotificationListenerService {
         Cover.up();
         // Open the box while the screen is dark, so the lock screen never shows before it.
         Log.i(TAG, ready ? "box is prepared" : "opening box");
-        if (!ready) openBox();
+        KeyguardManager km = getSystemService(KeyguardManager.class);
+        unsure = !ready && Car.isConnected() && km.isKeyguardSecure() && !km.isKeyguardLocked();
+        if (!ready && !unsure) openBox();
         handler.removeCallbacks(lightWhenReady);
         handler.postDelayed(lightWhenReady, ready ? 0 : 40);
     }
@@ -505,9 +557,11 @@ public class MediaWatcher extends NotificationListenerService {
         // The unlock message comes from the lock screen's own app, which counts as a stranger. Only
         // parts of Android may send any of these.
         registerReceiver(screen, f, Context.RECEIVER_EXPORTED);
-        asleep = !getSystemService(PowerManager.class).isInteractive();
+        asleep = Car.isPhoneAsleep(this);
         getSystemService(DisplayManager.class).registerDisplayListener(display, handler);
         registered = true;
+        car = new Car(this, this::carChanged);
+        car.watch();
         if (asleep) awaitLift(); // started again by an update, perhaps
         Log.i(TAG, "watching");
     }
@@ -551,6 +605,7 @@ public class MediaWatcher extends NotificationListenerService {
             stopAwaitingSong();
             stopAwaitingLift();
             unregisterReceiver(screen);
+            car.stop();
             getSystemService(DisplayManager.class).unregisterDisplayListener(display);
             registered = false;
         }

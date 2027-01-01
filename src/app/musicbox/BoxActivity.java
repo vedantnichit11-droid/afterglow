@@ -174,6 +174,11 @@ public class BoxActivity extends Activity implements BoxView.Controls {
         if (current != null) current.dismiss();
     }
 
+    /** From the cover, which lies over this and shows the same. */
+    static void touch(MotionEvent e) {
+        if (current != null && current.visible) current.dispatchTouchEvent(e);
+    }
+
     /** It got ready for nothing. Unlike after {@link #close}, the phone goes on waiting to be picked up. */
     static void putAway() {
         if (current != null && !current.isFinishing()) current.finish();
@@ -227,8 +232,14 @@ public class BoxActivity extends Activity implements BoxView.Controls {
      */
     private void guard() {
         if (pocket == null || preview || !resumed || pocket.isHeld() || MediaWatcher.isDawning()) return;
-        if (getSystemService(PowerManager.class).isInteractive()) pocket.acquire();
+        if (!Car.isPhoneAsleep(this)) pocket.acquire();
     }
+
+    /** With a car, the box may come to the front before its screen counts as on, which is too early to guard it. */
+    static void screenCameOn() { if (current != null) current.guard(); }
+
+    /** Whether a dark screen may only mean that something covers it. */
+    static boolean isGuarding() { return current != null && current.pocket != null && current.pocket.isHeld(); }
 
     /** The music app or a message, waiting for the phone to be unlocked. */
     private PendingIntent opening;
@@ -573,6 +584,7 @@ public class BoxActivity extends Activity implements BoxView.Controls {
     @Override protected void onPause() {
         resumed = false;
         if (pocket != null && pocket.isHeld()) pocket.release(PowerManager.RELEASE_FLAG_WAIT_FOR_NO_PROXIMITY);
+        MediaWatcher.lookAgain();
         super.onPause();
     }
 
@@ -591,16 +603,19 @@ public class BoxActivity extends Activity implements BoxView.Controls {
         sessionManager.removeOnActiveSessionsChangedListener(sessionsChanged);
         follow(null);
         if (isFinishing() || isChangingConfigurations()) return; // built again: closing this one would close the new one
-        PowerManager pm = getSystemService(PowerManager.class);
-        if (!pm.isInteractive()) {
+        if (Car.isPhoneAsleep(this)) {
             screenWentOff = true; // MediaWatcher closes us
             return;
         }
         // Either left with a swipe, or a leftover stop from the phone falling asleep just before
         // we lit it. In the second case Android starts us again right away.
+        // With a car, the screen may also go dark only after this. Until that is clear, the box counts as up.
+        screenWentOff = Car.isConnected();
         handler.postDelayed(() -> {
+            if (visible || Car.isPhoneAsleep(this)) return;
+            screenWentOff = false;
             // Behind the unlock screen, the box waits to see how that ends.
-            if (!visible && pm.isInteractive() && opening == null) dismiss();
+            if (opening == null) dismiss();
         }, 700);
     }
 
@@ -613,6 +628,7 @@ public class BoxActivity extends Activity implements BoxView.Controls {
         super.onWindowFocusChanged(focused);
         if (!focused) return;
         hideBars();
+        if (!preview) MediaWatcher.boxIsSeen(this);
         enter();
     }
 
@@ -810,6 +826,7 @@ public class BoxActivity extends Activity implements BoxView.Controls {
         super.onEnterAnimationComplete();
         arrived = true;
         Log.i("Afterglow", "box arrived");
+        if (!preview) Cover.handOver();
         dropCover();
     }
 
@@ -1012,7 +1029,7 @@ public class BoxActivity extends Activity implements BoxView.Controls {
         openingKey = null;
         // Android brings the box back by itself; if it doesn't, it isn't wanted any more.
         handler.postDelayed(() -> {
-            if (!visible && getSystemService(PowerManager.class).isInteractive()) dismiss();
+            if (!visible && !Car.isPhoneAsleep(this)) dismiss();
         }, 700);
     }
 

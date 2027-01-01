@@ -1,5 +1,6 @@
 package app.musicbox;
 
+import android.Manifest;
 import android.app.Activity;
 import android.content.res.ColorStateList;
 import android.graphics.drawable.ColorDrawable;
@@ -24,7 +25,7 @@ public class SetupActivity extends Activity {
     static final String EXTRA_STEP = "step";
     private static final String AWAY = "away";
     static final int START = 0, SONG = 1, ON_TOP = 2, AWAKE = 3, INSTANT = 4, INSTANT_ON = 5, DONE = 6,
-            BLOCKED = 7, INSTANT_BLOCKED = 8, UPDATES = 9;
+            BLOCKED = 7, UPDATES = 9, NOTIFY = 10;
     /** Long enough to see the switch turn on before the next step comes. */
     private static final long SEEN_MS = 650;
 
@@ -70,7 +71,7 @@ public class SetupActivity extends Activity {
         away = false;
         tried = missing;
         // Android only offers to unblock it once it has refused, so this can't come any sooner.
-        if (missing && Allow.mayBeBlocked(this)) show(step == SONG ? BLOCKED : INSTANT_BLOCKED, true);
+        if (missing && step == SONG && Allow.mayBeBlocked(this)) show(BLOCKED, true);
     }
 
     /** Android's question about staying awake is a window on top of this one. */
@@ -84,10 +85,17 @@ public class SetupActivity extends Activity {
         super.onDestroy();
     }
 
+    /** A no is an answer too. */
+    @Override public void onRequestPermissionsResult(int asked, String[] what, int[] answers) {
+        super.onRequestPermissionsResult(asked, what, answers);
+        if (step == NOTIFY && missing && answers.length > 0 && !Allow.notifies(this)) next();
+    }
+
     private boolean isAllowed() {
         return step == SONG || step == BLOCKED ? Allow.seesSongs(this) : step == ON_TOP ? Allow.opensByItself(this)
                 : step == AWAKE ? Allow.staysAwake(this)
-                : step == INSTANT || step == INSTANT_ON || step == INSTANT_BLOCKED ? Allow.opensInstantly(this) : step == UPDATES && Allow.installsUpdates(this);
+                : step == INSTANT || step == INSTANT_ON ? Allow.opensInstantly(this)
+                : step == NOTIFY ? Allow.notifies(this) : step == UPDATES && Allow.installsUpdates(this);
     }
 
     /** Back from Android's page, perhaps with a yes. */
@@ -100,24 +108,26 @@ public class SetupActivity extends Activity {
     }
 
     private void next() {
-        boolean instant = step == INSTANT || step == INSTANT_ON || step == INSTANT_BLOCKED;
-        if (step == DONE || step == UPDATES || instant && first == INSTANT) {
+        boolean instant = step == INSTANT || step == INSTANT_ON;
+        boolean news = Allow.mayNotify(this) && !Allow.notifies(this), update = first == INSTANT || first == NOTIFY;
+        if (step == DONE || step == UPDATES || update && (step == NOTIFY || !news || Prefs.is(this, Prefs.NOTIFY_ASKED))) {
             finish();
             return;
         }
         tried = false;
-        int to = step == BLOCKED ? ON_TOP : instant ? DONE : step + 1;
+        int to = step == BLOCKED ? ON_TOP : instant ? NOTIFY : step == NOTIFY ? DONE : step + 1;
         // Only what is still missing.
         if (to == SONG && Allow.seesSongs(this)) to++;
         if (to == ON_TOP && Allow.opensByItself(this)) to++;
         if (to == AWAKE && Allow.staysAwake(this)) to++;
-        if (to == INSTANT && (!Allow.mayOpenInstantly(this) || Allow.opensInstantly(this))) to = DONE;
+        if (to == INSTANT && (!Allow.mayOpenInstantly(this) || Allow.opensInstantly(this))) to = NOTIFY;
+        if (to == NOTIFY && !news) to = DONE;
         show(to, true);
     }
 
     private void back() {
-        show(step == BLOCKED ? SONG : step == INSTANT_BLOCKED ? INSTANT_ON
-                : step == DONE ? Allow.mayOpenInstantly(this) ? INSTANT : AWAKE : step - 1, false);
+        show(step == BLOCKED ? SONG : step == DONE && Allow.mayNotify(this) ? NOTIFY
+                : step == DONE || step == NOTIFY ? Allow.mayOpenInstantly(this) ? INSTANT : AWAKE : step - 1, false);
     }
 
     private void show(int which, boolean moves) {
@@ -126,6 +136,7 @@ public class SetupActivity extends Activity {
         missing = !isAllowed();
         light = null;
         if (step == INSTANT) Prefs.set(this, Prefs.INSTANT_ASKED, true);
+        if (step == NOTIFY) Prefs.set(this, Prefs.NOTIFY_ASKED, true);
         View page = page();
         View old = frame.getChildAt(0);
         frame.removeAllViews();
@@ -165,7 +176,6 @@ public class SetupActivity extends Activity {
                 turnOn(col, bar, "Afterglow", BLOCKED, () -> Allow.toSeeSongs(this));
                 break;
             case BLOCKED:
-            case INSTANT_BLOCKED:
                 head(col, R.drawable.ic_help, "Can't turn it on?", "Android blocks this at first for apps from outside the Play Store.");
                 line(col, "1.  Open App info", 24);
                 line(col, "2.  Tap \u22ee at the top", 12);
@@ -175,7 +185,7 @@ public class SetupActivity extends Activity {
                 add(col, gone, 24);
                 buttons(bar, "Back", this::back, "App info", () -> {
                     Allow.appInfo(this);
-                    show(step == BLOCKED ? SONG : INSTANT_ON, false); // that is where to go on afterwards
+                    show(SONG, false); // that is where to go on afterwards
                 });
                 break;
             case ON_TOP:
@@ -193,14 +203,20 @@ public class SetupActivity extends Activity {
                 break;
             case INSTANT:
                 head(col, R.drawable.ic_layers, "Open faster?", "With Instant open, your music comes up sooner, and the lock screen never flashes first.");
-                row(col, R.drawable.ic_eyelid, "Android will warn you", "It needs accessibility access. Your screen is never read.", 24);
-                row(col, R.drawable.ic_power, "Some bank apps won't open", "Turn it off in Settings if that happens", 8);
+                row(col, R.drawable.ic_layers, "It replaces your assistant", "Google or Gemini won't open with the side button", 24);
+                row(col, R.drawable.ic_eyelid, "It doesn't listen", "And it never reads your screen", 8);
                 if (missing) buttons(bar, "No thanks", this::next, "Yes", () -> show(INSTANT_ON, true));
                 else buttons(bar, null, null, "Next", this::next);
                 break;
             case INSTANT_ON:
-                head(col, R.drawable.ic_layers, "Turn on Instant open", "Find Afterglow instant open in Android's list. On a Samsung, tap Installed apps first.");
-                turnOn(col, bar, "Afterglow instant open", INSTANT_BLOCKED, () -> Allow.toOpenInstantly(this));
+                head(col, R.drawable.ic_layers, "Turn on Instant open", "Tap Digital assistant app, then choose Afterglow.");
+                toggle(col, "Afterglow", () -> Allow.toOpenInstantly(this));
+                buttons(bar, "Back", this::back, open(), go(() -> Allow.toOpenInstantly(this)));
+                break;
+            case NOTIFY:
+                head(col, R.drawable.ic_bell, "Hear about updates?", "You get a notification when there's a new version. Nothing else.");
+                buttons(bar, missing ? "No thanks" : null, missing ? this::next : null, missing ? "Allow" : "Next",
+                        missing ? () -> requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 1) : this::next);
                 break;
             case UPDATES:
                 head(col, R.drawable.ic_update, "Allow updates", "Afterglow isn't in the Play Store, so it installs its own updates from GitHub. You choose when.");

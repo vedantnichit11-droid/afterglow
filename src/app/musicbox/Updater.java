@@ -1,6 +1,9 @@
 package app.musicbox;
 
 import android.Manifest;
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.content.BroadcastReceiver;
 import android.content.Context;
@@ -39,7 +42,9 @@ final class Updater {
     private static final String TAG = "Afterglow", HOME = "vedantnichit11-droid/afterglow", FILE = "Afterglow.apk",
             LATEST = "https://api.github.com/repos/" + HOME + "/releases/latest",
             DOWNLOADS = "https://github.com/" + HOME + "/releases/download/";
-    private static final long HOUR_MS = 60 * 60_000L, DAY_MS = 24 * HOUR_MS, REOPEN_WITHIN_MS = 5 * 60_000L;
+    private static final long HOUR_MS = 60 * 60_000L, REOPEN_WITHIN_MS = 5 * 60_000L;
+    /** How old the last answer may be: for the app's own screen, where a new version should be there at once, and for the box. */
+    private static final long SCREEN_MS = 15 * 60_000L, BOX_MS = 6 * HOUR_MS;
     private static final int MAX_NOTES = 1 << 20, MAX_FILE = 30 << 20;
 
     static final int IDLE = 0, LOOKING = 1, LOADING = 2, INSTALLING = 3;
@@ -92,7 +97,7 @@ final class Updater {
         long now = SystemClock.elapsedRealtime();
         if (now - triedAt < HOUR_MS) return; // offline, probably
         triedAt = now;
-        lookDaily(c);
+        lookAfter(c, BOX_MS);
     }
 
     /** The version the user hasn't heard of yet, or null. */
@@ -112,11 +117,13 @@ final class Updater {
         }
     }
 
-    /** Shows what was found before, and looks again once a day. */
-    static void lookDaily(Context c) {
+    /** For the app's own screen. Shows what was found before, and looks again. */
+    static void lookNow(Context c) { lookAfter(c, SCREEN_MS); }
+
+    private static void lookAfter(Context c, long age) {
         if (state != IDLE) return;
         remember(c);
-        if (Math.abs(System.currentTimeMillis() - Prefs.lookedAt(c)) > DAY_MS) look(c, false);
+        if (Math.abs(System.currentTimeMillis() - Prefs.lookedAt(c)) > age) look(c, false);
     }
 
     /** @param asked by the user, who wants to hear how it went */
@@ -133,6 +140,7 @@ final class Updater {
                     newer = ifNewer(c, latest);
                     Log.i(TAG, "newest version is " + latest.version);
                     change(IDLE, asked && newer == null ? "You have the newest version" : null);
+                    if (listener == null) tell(c);
                     BoxActivity.messagesChanged();
                 });
             } catch (IOException | JSONException | RuntimeException e) {
@@ -141,6 +149,28 @@ final class Updater {
             }
         }, "updates").start();
     }
+
+    private static final String NEWS = "updates";
+
+    /** A notification, once for each version. Without a sound: it comes while music plays. */
+    private static void tell(Context c) {
+        if (newer == null || newer.version.equals(Prefs.updateTold(c)) || newer.version.equals(Prefs.updateSeen(c))
+                || !isPossible(c) || !Allow.notifies(c)) return;
+        NotificationManager all = c.getSystemService(NotificationManager.class);
+        NotificationChannel channel = new NotificationChannel(NEWS, "Updates", NotificationManager.IMPORTANCE_DEFAULT);
+        channel.setDescription("When there is a new version of Afterglow");
+        channel.setSound(null, null);
+        all.createNotificationChannel(channel);
+        all.notify(NEWS, 1, new Notification.Builder(c, NEWS).setSmallIcon(R.drawable.ic_tile)
+                .setContentTitle("Afterglow " + newer.version + " is here").setContentText("Tap to see what's new and update")
+                .setContentIntent(PendingIntent.getActivity(c, 0, new Intent(c, MainActivity.class), PendingIntent.FLAG_IMMUTABLE))
+                .setAutoCancel(true).build());
+        Prefs.setUpdateTold(c, newer.version);
+        Log.i(TAG, "told about " + newer.version);
+    }
+
+    /** They know by now. */
+    static void untell(Context c) { c.getSystemService(NotificationManager.class).cancel(NEWS, 1); }
 
     private static Release ifNewer(Context c, Release r) {
         return Release.isNewer(r.version, self(c).versionName) ? r : null;
@@ -190,6 +220,7 @@ final class Updater {
         if (state != IDLE || newer == null) return;
         Context c = context.getApplicationContext();
         percent = 0;
+        questioned = false;
         change(LOADING, null);
         new Thread(() -> {
             File file = new File(c.getCacheDir(), "update.apk");
@@ -254,6 +285,16 @@ final class Updater {
         }
     }
 
+    /** Android has asked the user whether to install it. */
+    private static boolean questioned;
+
+    /** The app's screen is back in front. Whoever left Android's question without an answer may want to try again: nothing is heard of that. */
+    static void cameBack() {
+        if (state != INSTALLING || !questioned) return;
+        questioned = false;
+        change(IDLE, null);
+    }
+
     private static void change(int now, String words) {
         state = now;
         said = words;
@@ -266,6 +307,7 @@ final class Updater {
             if (Intent.ACTION_MY_PACKAGE_REPLACED.equals(i.getAction())) {
                 long ago = System.currentTimeMillis() - Prefs.updating(c);
                 Prefs.setUpdating(c, 0);
+                untell(c);
                 Log.i(TAG, "updated to " + self(c).versionName);
                 if (ago >= 0 && ago < REOPEN_WITHIN_MS) show(c, new Intent(c, MainActivity.class));
                 return;
@@ -274,7 +316,10 @@ final class Updater {
             if (status == PackageInstaller.STATUS_SUCCESS) return;
             if (status == PackageInstaller.STATUS_PENDING_USER_ACTION) {
                 Intent question = i.getParcelableExtra(Intent.EXTRA_INTENT, Intent.class);
-                if (question != null && show(c, question)) return;
+                if (question != null && show(c, question)) {
+                    questioned = true;
+                    return;
+                }
             }
             Prefs.setUpdating(c, 0);
             Log.w(TAG, "not updated: " + status + " " + i.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE));
