@@ -11,7 +11,8 @@ final class Prefs {
             HALO = "halo", TINT = "tint", TILE_ADDED = "tile_added", GUIDE_SEEN = "guide_seen", LYRICS = "lyrics",
             HOURS24 = "hours24", MESSAGES = "messages", DATE = "date", SAVER = "saver", LOW_SAVER = "low_saver",
             SAVE_NOW = "save_now", OFFERED = "save_offered", COUNT = "count", // 3.17 had a switch for it
-            LIFT = "lift", AWAKE_SKIPPED = "awake_skipped", INSTANT_ASKED = "instant_asked", PLAIN_BAR = "plain_bar", ANIMATION = "spin"; // 3.13 only had it for the CD
+            LIFT = "lift", AWAKE_SKIPPED = "awake_skipped", INSTANT_ASKED = "assistant_asked", // "instant_asked" was about accessibility, before 3.20
+            NOTIFY_ASKED = "notify_asked", KEPT_OFF = "kept_off", PLAIN_BAR = "plain_bar", ANIMATION = "spin"; // 3.13 only had it for the CD
 
     private Prefs() {}
 
@@ -120,6 +121,10 @@ final class Prefs {
     /** The newest version the user has heard of, so the box needn't point it out any more. */
     static String updateSeen(Context c) { return p(c).getString("update_seen", null); }
     static void setUpdateSeen(Context c, String version) { p(c).edit().putString("update_seen", version).apply(); }
+
+    /** The version there was a notification for. */
+    static String updateTold(Context c) { return p(c).getString("update_told", null); }
+    static void setUpdateTold(Context c, String version) { p(c).edit().putString("update_told", version).apply(); }
 
     /** When an update was handed to Android, 0 if none is. Written at once: the app is closed for it. */
     static long updating(Context c) { return p(c).getLong("updating", 0); }

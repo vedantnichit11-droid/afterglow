@@ -69,7 +69,7 @@ final class Timing {
     }
 
     private static final class Word {
-        String text;
+        String text = ""; // not every file has one for each
         long at = -1;
     }
 

@@ -215,6 +215,8 @@ final class Lyrics {
                 else if (answer != null) all = new JSONArray(answer);
             } catch (ExecutionException e) {
                 failed = e.getCause() instanceof IOException ? (IOException) e.getCause() : new IOException(e.getCause());
+            } catch (JSONException e) { // the other answer may still be a good one
+                failed = new IOException(e);
             }
             best = best(one, all, title, seconds);
         }
@@ -226,6 +228,8 @@ final class Lyrics {
                 if (has(other, "syncedLyrics") || isNothing(best)) best = other.put("compared", true);
             } catch (IOException e) {
                 failed = e;
+            } catch (JSONException e) {
+                failed = new IOException(e);
             }
         }
         if (isNothing(best) && failed != null) throw failed;

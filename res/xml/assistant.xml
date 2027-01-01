@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Only for a place above the lock screen. No listening, and not on a lock screen by itself -->
+<voice-interaction-service xmlns:android="http://schemas.android.com/apk/res/android"
+    android:sessionService="app.musicbox.AssistantWindow"
+    android:recognitionService="app.musicbox.AssistantEar"
+    android:settingsActivity="app.musicbox.MainActivity"
+    android:supportsAssist="true"
+    android:supportsLaunchVoiceAssistFromKeyguard="false" />

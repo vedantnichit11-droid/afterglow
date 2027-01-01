@@ -14,8 +14,8 @@ $pass = 'pass:android'
 $apk = "$out\afterglow.apk"
 $rename = @()
 $manifest = "$PSScriptRoot\AndroidManifest.xml"
-$version = '3.19'
-$code = '32'
+$version = '3.20'
+$code = '33'
 $sources = @("$PSScriptRoot\src", "$out\gen")
 if ($Friends -or $Test) {
     $key = "$env:USERPROFILE\afterglow-keys\afterglow-friends.jks"
@@ -24,23 +24,30 @@ if ($Friends -or $Test) {
     $rename = @('--rename-manifest-package', 'app.afterglow.friends')
     if (-not (Test-Path $key)) { throw "The friends key is missing: $key" }
     # Only this copy updates itself from GitHub: a store does that by itself, and doesn't allow this permission. The other one
-    # lets it ask to stay awake; a store wants that to be done in the phone's settings. And only this one has Instant open
-    # (Cover.java): a store has to approve of an accessibility service first.
+    # lets it ask to stay awake; a third one is for telling about new versions; a store wants that to be done in the phone's settings. And only this one has Instant open
+    # (Assistant.java): a store may not approve of an assistant that only draws.
     New-Item -ItemType Directory -Force $out | Out-Null
     $plain = Get-Content $manifest -Raw
     $manifest = "$out\AndroidManifest-friends.xml"
     $instant = @'
-        <service android:name=".Cover" android:exported="false" android:label="Afterglow instant open"
-            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+        <service android:name=".Assistant" android:exported="true" android:label="Afterglow"
+            android:permission="android.permission.BIND_VOICE_INTERACTION">
             <intent-filter>
-                <action android:name="android.accessibilityservice.AccessibilityService" />
+                <action android:name="android.service.voice.VoiceInteractionService" />
             </intent-filter>
-            <meta-data android:name="android.accessibilityservice" android:resource="@xml/cover" />
+            <meta-data android:name="android.voice_interaction" android:resource="@xml/assistant" />
+        </service>
+        <service android:name=".AssistantWindow" android:exported="true"
+            android:permission="android.permission.BIND_VOICE_INTERACTION" />
+        <service android:name=".AssistantEar" android:exported="true" android:label="Afterglow">
+            <intent-filter>
+                <action android:name="android.speech.RecognitionService" />
+            </intent-filter>
         </service>
     </application>
 '@
     $plain = $plain.Replace('    </application>', $instant)
-    $plain.Replace('    <application ', "    <uses-permission android:name=`"android.permission.REQUEST_INSTALL_PACKAGES`" />`n    <uses-permission android:name=`"android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS`" />`n    <application ") |
+    $plain.Replace('    <application ', "    <uses-permission android:name=`"android.permission.REQUEST_INSTALL_PACKAGES`" />`n    <uses-permission android:name=`"android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS`" />`n    <uses-permission android:name=`"android.permission.POST_NOTIFICATIONS`" />`n    <application ") |
         Set-Content $manifest
 }
 

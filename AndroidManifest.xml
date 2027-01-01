@@ -7,6 +7,9 @@
     <!-- For lyrics, which are off until turned on, and to look for updates. build.ps1 adds the permission to install them -->
     <uses-permission android:name="android.permission.INTERNET" />
 
+    <!-- Android Auto says there whether a car is connected -->
+    <queries><provider android:authorities="androidx.car.app.connection" /></queries>
+
     <application android:label="Afterglow" android:icon="@drawable/ic_app" android:allowBackup="false"
         android:enableOnBackInvokedCallback="true">
         <activity android:name=".MainActivity" android:exported="true"
