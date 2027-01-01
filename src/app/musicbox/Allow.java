@@ -4,6 +4,7 @@ import android.Manifest;
 import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.content.ActivityNotFoundException;
+import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
@@ -22,6 +23,27 @@ final class Allow {
     static boolean staysAwake(Context c) {
         return c.getSystemService(PowerManager.class).isIgnoringBatteryOptimizations(c.getPackageName());
     }
+
+    /** The store's copy comes without it. */
+    static boolean mayOpenInstantly(Context c) {
+        try {
+            c.getPackageManager().getServiceInfo(new ComponentName(c, Cover.class), PackageManager.ComponentInfoFlags.of(0));
+            return true;
+        } catch (PackageManager.NameNotFoundException e) {
+            return false;
+        }
+    }
+
+    static boolean opensInstantly(Context c) {
+        String on = Settings.Secure.getString(c.getContentResolver(), Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
+        if (on == null) return false;
+        ComponentName cover = new ComponentName(c, Cover.class);
+        for (String name : on.split(":")) if (cover.equals(ComponentName.unflattenFromString(name))) return true;
+        return false;
+    }
+
+    /** Only a list: Android keeps the page of a single service to itself. */
+    static void toOpenInstantly(Activity a) { open(a, new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)); }
 
     static boolean installsUpdates(Context c) { return c.getPackageManager().canRequestPackageInstalls(); }
 
@@ -59,6 +81,9 @@ final class Allow {
             return false;
         }
     }
+
+    /** By Android's "restricted settings", for apps that don't come from a store. */
+    static boolean mayBeBlocked(Context c) { return !isFromPlayStore(c); }
 
     private static Uri app(Context c) { return Uri.parse("package:" + c.getPackageName()); }
 

@@ -22,20 +22,24 @@ import android.window.OnBackInvokedDispatcher;
 /** The first start: one permission after the other, and what each is for. */
 public class SetupActivity extends Activity {
     static final String EXTRA_STEP = "step";
-    static final int START = 0, SONG = 1, ON_TOP = 2, AWAKE = 3, DONE = 4, BLOCKED = 5, UPDATES = 6;
+    private static final String AWAY = "away";
+    static final int START = 0, SONG = 1, ON_TOP = 2, AWAKE = 3, INSTANT = 4, INSTANT_ON = 5, DONE = 6,
+            BLOCKED = 7, INSTANT_BLOCKED = 8, UPDATES = 9;
     /** Long enough to see the switch turn on before the next step comes. */
     private static final long SEEN_MS = 650;
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Runnable next = this::next;
-    private final OnBackInvokedCallback back = this::back;
     private boolean catchesBack;
+    private final OnBackInvokedCallback back = this::back;
     private Ui ui;
     private FrameLayout frame;
     private M3Switch light;
     private int step, first;
     /** Whether this step was still to be allowed when it came up. */
     private boolean missing;
+    /** They are on Android's page for it now, or were there and it is still off: then it may be blocked. */
+    private boolean away, tried;
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
@@ -47,6 +51,8 @@ public class SetupActivity extends Activity {
         WindowInsetsController system = getWindow().getInsetsController();
         int bright = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
         if (system != null) system.setSystemBarsAppearance(ui.dark ? 0 : bright, bright);
+        ui.colorBars(getWindow());
+        away = state != null && state.getBoolean(AWAY);
         first = getIntent().getIntExtra(EXTRA_STEP, START);
         show(state == null ? first : state.getInt(EXTRA_STEP), false);
     }
@@ -54,11 +60,17 @@ public class SetupActivity extends Activity {
     @Override protected void onSaveInstanceState(Bundle state) {
         super.onSaveInstanceState(state);
         state.putInt(EXTRA_STEP, step);
+        state.putBoolean(AWAY, away);
     }
 
     @Override protected void onResume() {
         super.onResume();
         look();
+        if (!away) return;
+        away = false;
+        tried = missing;
+        // Android only offers to unblock it once it has refused, so this can't come any sooner.
+        if (missing && Allow.mayBeBlocked(this)) show(step == SONG ? BLOCKED : INSTANT_BLOCKED, true);
     }
 
     /** Android's question about staying awake is a window on top of this one. */
@@ -74,7 +86,8 @@ public class SetupActivity extends Activity {
 
     private boolean isAllowed() {
         return step == SONG || step == BLOCKED ? Allow.seesSongs(this) : step == ON_TOP ? Allow.opensByItself(this)
-                : step == AWAKE ? Allow.staysAwake(this) : step == UPDATES && Allow.installsUpdates(this);
+                : step == AWAKE ? Allow.staysAwake(this)
+                : step == INSTANT || step == INSTANT_ON || step == INSTANT_BLOCKED ? Allow.opensInstantly(this) : step == UPDATES && Allow.installsUpdates(this);
     }
 
     /** Back from Android's page, perhaps with a yes. */
@@ -87,20 +100,24 @@ public class SetupActivity extends Activity {
     }
 
     private void next() {
-        if (step == DONE || step == UPDATES) {
+        boolean instant = step == INSTANT || step == INSTANT_ON || step == INSTANT_BLOCKED;
+        if (step == DONE || step == UPDATES || instant && first == INSTANT) {
             finish();
             return;
         }
-        int to = step == BLOCKED ? ON_TOP : step + 1;
+        tried = false;
+        int to = step == BLOCKED ? ON_TOP : instant ? DONE : step + 1;
         // Only what is still missing.
         if (to == SONG && Allow.seesSongs(this)) to++;
         if (to == ON_TOP && Allow.opensByItself(this)) to++;
-        if (to == AWAKE && (!Lift.isPossible(this) || Allow.staysAwake(this))) to++;
+        if (to == AWAKE && Allow.staysAwake(this)) to++;
+        if (to == INSTANT && (!Allow.mayOpenInstantly(this) || Allow.opensInstantly(this))) to = DONE;
         show(to, true);
     }
 
     private void back() {
-        show(step == BLOCKED ? SONG : step == DONE && !Lift.isPossible(this) ? ON_TOP : step - 1, false);
+        show(step == BLOCKED ? SONG : step == INSTANT_BLOCKED ? INSTANT_ON
+                : step == DONE ? Allow.mayOpenInstantly(this) ? INSTANT : AWAKE : step - 1, false);
     }
 
     private void show(int which, boolean moves) {
@@ -108,6 +125,7 @@ public class SetupActivity extends Activity {
         step = which;
         missing = !isAllowed();
         light = null;
+        if (step == INSTANT) Prefs.set(this, Prefs.INSTANT_ASKED, true);
         View page = page();
         View old = frame.getChildAt(0);
         frame.removeAllViews();
@@ -138,24 +156,26 @@ public class SetupActivity extends Activity {
                 head(col, 0, "Set up Afterglow", "Android will ask you to allow a few things.");
                 row(col, R.drawable.ic_bell, "Notification access", "To see what's playing", 24);
                 row(col, R.drawable.ic_layers, "Appear on top", "To show it when the screen turns off", 8);
-                if (Lift.isPossible(this)) row(col, R.drawable.ic_lift, "Stay awake", "For Lift to show. Optional", 8);
+                row(col, R.drawable.ic_power, "Stay awake", "So it opens every time", 8);
                 buttons(bar, null, null, "Start", this::next);
                 break;
             case SONG:
                 head(col, R.drawable.ic_bell, "See what's playing",
                         "Afterglow gets the song from your music app's notification. It doesn't read your messages.");
-                toggle(col, "Afterglow", () -> Allow.toSeeSongs(this));
-                if (Allow.isFromPlayStore(this) || !missing) buttons(bar, "Back", this::back, open(), go(() -> Allow.toSeeSongs(this)));
-                else buttons(bar, "Can't turn it on?", () -> show(BLOCKED, true), open(), go(() -> Allow.toSeeSongs(this)));
+                turnOn(col, bar, "Afterglow", BLOCKED, () -> Allow.toSeeSongs(this));
                 break;
             case BLOCKED:
+            case INSTANT_BLOCKED:
                 head(col, R.drawable.ic_help, "Can't turn it on?", "Android blocks this at first for apps from outside the Play Store.");
                 line(col, "1.  Open App info", 24);
                 line(col, "2.  Tap \u22ee at the top", 12);
                 line(col, "3.  Tap Allow restricted settings", 12);
+                line(col, "4.  Come back and turn it on", 12);
+                TextView gone = text("Not there? Try to turn it on once more, then look again.", 14, Fonts.REGULAR, ui.quiet);
+                add(col, gone, 24);
                 buttons(bar, "Back", this::back, "App info", () -> {
                     Allow.appInfo(this);
-                    show(SONG, false); // that is where to go on afterwards
+                    show(step == BLOCKED ? SONG : INSTANT_ON, false); // that is where to go on afterwards
                 });
                 break;
             case ON_TOP:
@@ -164,12 +184,23 @@ public class SetupActivity extends Activity {
                 buttons(bar, "Back", this::back, open(), go(() -> Allow.toOpenByItself(this)));
                 break;
             case AWAKE:
-                head(col, R.drawable.ic_lift, "Pick up to see your music", "Your phone may put Afterglow to sleep after a few minutes. "
-                        + "Allow it to stay awake, so it notices when you pick up the phone.");
+                head(col, R.drawable.ic_power, "Let it stay awake", "Your phone may put Afterglow to sleep. "
+                        + "Then it doesn't open when the screen turns off or you pick up the phone.");
                 buttons(bar, missing ? "Skip" : "Back", missing ? () -> {
                     Prefs.set(this, Prefs.AWAKE_SKIPPED, true);
                     next();
                 } : this::back, missing ? "Allow" : "Next", go(() -> Allow.toStayAwake(this)));
+                break;
+            case INSTANT:
+                head(col, R.drawable.ic_layers, "Open faster?", "With Instant open, your music comes up sooner, and the lock screen never flashes first.");
+                row(col, R.drawable.ic_eyelid, "Android will warn you", "It needs accessibility access. Your screen is never read.", 24);
+                row(col, R.drawable.ic_power, "Some bank apps won't open", "Turn it off in Settings if that happens", 8);
+                if (missing) buttons(bar, "No thanks", this::next, "Yes", () -> show(INSTANT_ON, true));
+                else buttons(bar, null, null, "Next", this::next);
+                break;
+            case INSTANT_ON:
+                head(col, R.drawable.ic_layers, "Turn on Instant open", "Find Afterglow instant open in Android's list. On a Samsung, tap Installed apps first.");
+                turnOn(col, bar, "Afterglow instant open", INSTANT_BLOCKED, () -> Allow.toOpenInstantly(this));
                 break;
             case UPDATES:
                 head(col, R.drawable.ic_update, "Allow updates", "Afterglow isn't in the Play Store, so it installs its own updates from GitHub. You choose when.");
@@ -188,6 +219,17 @@ public class SetupActivity extends Activity {
         all.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
         all.addView(bar, new LinearLayout.LayoutParams(-1, -2));
         return all;
+    }
+
+    /** A switch that Android may keep from being turned on. */
+    private void turnOn(LinearLayout col, LinearLayout bar, String name, int help, Runnable toSettings) {
+        Runnable go = () -> {
+            away = missing;
+            toSettings.run();
+        };
+        toggle(col, name, go);
+        boolean helps = tried && missing && Allow.mayBeBlocked(this);
+        buttons(bar, helps ? "Can't turn it on?" : "Back", helps ? () -> show(help, true) : this::back, open(), go(go));
     }
 
     private String open() { return missing ? "Open settings" : "Next"; }

@@ -106,7 +106,7 @@ public class MainActivity extends Activity {
     private TextView coverLight;
     private LinearLayout facePicker;
     private M3Switch enabled;
-    private Tile quick, lyrics, messages, animation, barColour;
+    private Tile quick, instant, lyrics, messages, dates, animation, barColour;
     private M3Slider bright;
     private TextView brightness;
     private TextView[] tabs;
@@ -136,6 +136,7 @@ public class MainActivity extends Activity {
         WindowInsetsController system = getWindow().getInsetsController();
         int light = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
         if (system != null) system.setSystemBarsAppearance(ui.dark ? 0 : light, light);
+        ui.colorBars(getWindow());
     }
 
     /** Scrolls before the page is seen for the first time. */
@@ -198,7 +199,7 @@ public class MainActivity extends Activity {
         blocked = permission("Is it blocked?", "Tap \u22ee at the top of App info, then Allow restricted settings", "App info",
                 () -> Allow.appInfo(this));
         overlay = permission("Appear on top", "To open when the screen turns off", "Turn on", () -> Allow.toOpenByItself(this));
-        awake = permission("Stay awake", "Or your phone puts Afterglow to sleep after a few minutes, and Lift to show stops", "Allow", () -> Allow.toStayAwake(this));
+        awake = permission("Stay awake", "Or your phone may put Afterglow to sleep, and it doesn't open", "Allow", () -> Allow.toStayAwake(this));
         permissions = group(access, blocked, overlay, awake);
 
         // The picture stays put, so every change can be seen while it is made.
@@ -255,8 +256,7 @@ public class MainActivity extends Activity {
         fillFaces();
         add(times, facePicker, 0);
         add(times, pair(clockColour(), hours()), 12);
-        messageIcons().view.setMinimumHeight(dp(64));
-        add(times, messages.view, 6);
+        add(times, pair(date(), messageIcons()), 6);
 
         LinearLayout controls = pages[CONTROLS];
         barColour = barColour();
@@ -281,6 +281,20 @@ public class MainActivity extends Activity {
         add(settings, heading("Theme"), 16);
         add(settings, themePicker(), 6);
         add(settings, heading("More"), 16);
+        Tile opening = new Tile(R.drawable.ic_animation, "Opening");
+        Runnable showOpening = () -> opening.show(Prefs.entrance(this) != Entrance.OFF, Entrance.NAMES[Prefs.entrance(this)]);
+        showOpening.run();
+        opening.view.setOnClickListener(v -> {
+            Prefs.nextEntrance(this);
+            showOpening.run();
+            hero.enter();
+        });
+        if (Allow.mayOpenInstantly(this)) {
+            add(settings, pair(opening, instant()), 6);
+        } else {
+            opening.view.setMinimumHeight(dp(64));
+            add(settings, opening.view, 6);
+        }
         quickButton();
         if (Lift.isPossible(this)) {
             add(settings, pair(toggle(R.drawable.ic_lift, "Lift to show", "When picked up", Prefs.LIFT), quick), 6);
@@ -368,8 +382,9 @@ public class MainActivity extends Activity {
     }
 
     private void showMessages() {
-        boolean on = MessageIcons.wanted(this);
-        messages.show(on, !Prefs.is(this, Prefs.CLOCK) ? "Pick a clock first" : on ? "Under the date" : "Off");
+        boolean on = MessageIcons.wanted(this), clock = Prefs.is(this, Prefs.CLOCK), date = Prefs.is(this, Prefs.DATE);
+        dates.show(clock && date, !clock ? "Pick a clock first" : date ? "Day and date" : "Off");
+        messages.show(on, !clock ? "Pick a clock first" : on ? date ? "Under the date" : "Under the clock" : "Off");
         showLyrics();
     }
 
@@ -380,12 +395,12 @@ public class MainActivity extends Activity {
         enabled.setChecked(Prefs.is(this, Prefs.ENABLED));
         boolean added = Prefs.is(this, Prefs.TILE_ADDED);
         quick.show(added, added ? "Added" : "Tap to add");
+        if (instant != null) showInstant(Allow.opensInstantly(this));
         boolean a = Allow.seesSongs(this), o = Allow.opensByItself(this);
         access.setVisibility(a ? View.GONE : View.VISIBLE);
-        blocked.setVisibility(a || Allow.isFromPlayStore(this) ? View.GONE : View.VISIBLE);
+        blocked.setVisibility(a || !Allow.mayBeBlocked(this) ? View.GONE : View.VISIBLE);
         overlay.setVisibility(o ? View.GONE : View.VISIBLE);
-        boolean sleeps = a && o && Lift.isPossible(this) && Prefs.is(this, Prefs.LIFT)
-                && !Prefs.is(this, Prefs.AWAKE_SKIPPED) && !Allow.staysAwake(this);
+        boolean sleeps = a && o && !Prefs.is(this, Prefs.AWAKE_SKIPPED) && !Allow.staysAwake(this);
         awake.setVisibility(sleeps ? View.VISIBLE : View.GONE);
         permissions.setVisibility(a && o && !sleeps ? View.GONE : View.VISIBLE);
         status.setText(!a || !o ? "Turn on the permissions below"
@@ -404,6 +419,9 @@ public class MainActivity extends Activity {
             showGuide();
         } else if (Prefs.newsSeen(this) < Updater.self(this).getLongVersionCode()) {
             showNews();
+        } else if ((popup == null || !popup.isShowing()) && Allow.mayOpenInstantly(this) && !Allow.opensInstantly(this)
+                && !Prefs.is(this, Prefs.INSTANT_ASKED)) {
+            offerInstant(); // once, after an update
         }
     }
 
@@ -812,6 +830,20 @@ public class MainActivity extends Activity {
         return t;
     }
 
+    private Tile date() {
+        dates = new Tile(R.drawable.ic_date, "Date");
+        dates.view.setOnClickListener(v -> {
+            if (!Prefs.is(this, Prefs.CLOCK)) {
+                scroll.smoothScrollTo(0, 0); // where the clocks are
+                return;
+            }
+            Prefs.set(this, Prefs.DATE, !Prefs.is(this, Prefs.DATE));
+            showMessages();
+            hero.rebuildClock();
+        });
+        return dates;
+    }
+
     private Tile messageIcons() {
         messages = new Tile(R.drawable.ic_message, "Message icons");
         messages.view.setOnClickListener(v -> {
@@ -953,6 +985,23 @@ public class MainActivity extends Activity {
         return t;
     }
 
+    private Tile instant() {
+        instant = new Tile(R.drawable.ic_layers, "Instant open");
+        instant.view.setOnClickListener(v -> {
+            if (!Allow.opensInstantly(this)) offerInstant();
+            else if (Cover.turnOff()) showInstant(false);
+            else Allow.toOpenInstantly(this); // Android hasn't started it
+        });
+        return instant;
+    }
+
+    /** What it is, and how to turn it on. */
+    private void offerInstant() {
+        startActivity(new Intent(this, SetupActivity.class).putExtra(SetupActivity.EXTRA_STEP, SetupActivity.INSTANT));
+    }
+
+    private void showInstant(boolean on) { instant.show(on, on ? "Faster, no flash" : "Off"); }
+
     /** Asks Android to put the on/off button in the quick settings panel. */
     private Tile quickButton() {
         quick = new Tile(R.drawable.ic_tile, "Quick button");
@@ -1019,7 +1068,7 @@ public class MainActivity extends Activity {
         col.addView(item(R.drawable.ic_lyrics, "Lyrics", "In Cover style, tap the cover to turn it over. Many songs light up word by word. Drag to look ahead, and it finds its way back. Swipe there for the next song, and with a CD or its case the disc rolls away"));
 
         addPart(col, "Clock");
-        col.addView(item(R.drawable.ic_clock, "Eight clocks, or none", "White or in the cover's colour, 12 or 24 hours"));
+        col.addView(item(R.drawable.ic_clock, "Eight clocks, or none", "White or in the cover's colour, 12 or 24 hours, with or without the date"));
         col.addView(item(R.drawable.ic_message, "Message icons", "Small icons for new messages, never what they say"));
 
         addPart(col, "Controls");
@@ -1033,6 +1082,9 @@ public class MainActivity extends Activity {
         if (Lift.isPossible(this)) col.addView(item(R.drawable.ic_lift, "Lift to show", "Pick up your phone and your music is there, paused songs too, also lying in bed. "
                 + "If it stops after a few minutes, allow Stay awake in Settings"));
         col.addView(item(R.drawable.ic_bright, "Theme", "Eight colour schemes for this app"));
+        col.addView(item(R.drawable.ic_animation, "Opening", "How your music comes in: Glow, Light, Turn, or none"));
+        if (Allow.mayOpenInstantly(this)) col.addView(item(R.drawable.ic_layers, "Instant open", "Covers the lock screen while Afterglow opens, so it's faster and doesn't flash. "
+                + "Tap it in Settings, and it shows you how. It needs accessibility access. If a bank app complains, turn it off"));
         col.addView(item(R.drawable.ic_update, "Updates", "A small icon on the black screen says when there is a new version. To look yourself, tap the version at the bottom"));
         addTip(col, "Play a Christmas song. Just try it.");
         return col;
@@ -1073,11 +1125,11 @@ public class MainActivity extends Activity {
     private void showNews() {
         Prefs.setNewsSeen(this, Updater.self(this).getLongVersionCode());
         LinearLayout col = popupColumn("New in " + Updater.self(this).versionName);
-        col.addView(item(R.drawable.ic_disc, "A more real CD", "The case too. And every song's CD catches the light its own way"));
-        if (Lift.isPossible(this)) col.addView(item(R.drawable.ic_lift, "Lift to show, faster", "Also works lying in bed. If it stops after a while, allow Stay awake in Settings"));
-        col.addView(item(R.drawable.ic_leaf, "Really off", "Once your music goes dark, the screen switches off. Before, it stayed on, only black"));
-        col.addView(item(R.drawable.ic_palette, "Themes fade in", "No more flashing when you change one"));
-        col.addView(item(R.drawable.ic_help, "Easier to set up", "One step at a time, for your friends and your next phone"));
+        col.addView(item(R.drawable.ic_animation, "A new way in", "Your music opens with an animation. Pick one in Settings, under Opening"));
+        if (Allow.mayOpenInstantly(this)) col.addView(item(R.drawable.ic_layers, "Instant open", "Your music comes up sooner, and the lock screen never flashes first. You choose"));
+        col.addView(item(R.drawable.ic_lyrics, "The right lyrics", "Some songs showed the words of another one"));
+        col.addView(item(R.drawable.ic_pause, "Every tap counts", "Pause and the cover react the first time"));
+        col.addView(item(R.drawable.ic_date, "Date, or no date", "Your choice, in Clock"));
         showPopup(col, "Got it");
     }
 

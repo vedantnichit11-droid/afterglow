@@ -54,6 +54,13 @@ final class Timing {
         int[] from;
         long[] when;
         final List<Word> words = new ArrayList<>();
+        /** To compare it with others. */
+        private List<String> plain;
+
+        List<String> plain() {
+            if (plain == null) plain = Timing.words(text);
+            return plain;
+        }
 
         Line(String text, long at) {
             this.text = text;
@@ -130,7 +137,7 @@ final class Timing {
             int best = -1;
             float most = LEAST_ALIKE;
             for (int i = k; i < Math.min(timed.size(), k + LOOK_AHEAD); i++) {
-                float alike = alike(l.text, timed.get(i).text);
+                float alike = alike(l, timed.get(i), most);
                 if (alike < most || alike == most && best >= 0) continue;
                 most = alike;
                 best = i;
@@ -166,19 +173,42 @@ final class Timing {
         return with / (float) all;
     }
 
-    /** The share of words that two lines have in common, 0..1. People spell and punctuate them differently. */
-    private static float alike(String a, String b) {
-        if (a.equals(b)) return 1;
-        List<String> x = words(a), y = words(b);
+    /**
+     * The share of words that two lines have in common, 0..1. People spell and punctuate them differently.
+     * @param least with less than this, 0 will do
+     */
+    private static float alike(Line a, Line b, float least) {
+        if (a.text.equals(b.text)) return 1;
+        List<String> x = a.plain(), y = b.plain();
         int all = x.size() + y.size(), same = 0;
+        if (all == 0 || 2f * Math.min(x.size(), y.size()) / all < least) return 0;
+        y = new ArrayList<>(y);
         for (String w : x) if (y.remove(w)) same++;
-        return all == 0 ? 0 : 2f * same / all;
+        return 2f * same / all;
     }
 
     private static List<String> words(String s) {
         List<String> all = new ArrayList<>();
-        for (String w : s.toLowerCase(Locale.ROOT).replaceAll("[^\\p{L}\\p{M}\\p{N}\\s]", "").split("\\s+")) if (!w.isEmpty()) all.add(w);
+        StringBuilder word = new StringBuilder();
+        s = s.toLowerCase(Locale.ROOT);
+        for (int i = 0; i < s.length(); i += Character.charCount(s.codePointAt(i))) {
+            int c = s.codePointAt(i);
+            if (c == ' ' || c >= '\t' && c <= '\r') {
+                if (word.length() > 0) all.add(word.toString());
+                word.setLength(0);
+            } else if (isPartOfWord(c)) {
+                word.appendCodePoint(c);
+            }
+        }
+        if (word.length() > 0) all.add(word.toString());
         return all;
+    }
+
+    private static boolean isPartOfWord(int c) {
+        if (Character.isLetterOrDigit(c)) return true;
+        int type = Character.getType(c);
+        return type == Character.NON_SPACING_MARK || type == Character.COMBINING_SPACING_MARK || type == Character.ENCLOSING_MARK
+                || type == Character.LETTER_NUMBER || type == Character.OTHER_NUMBER;
     }
 
     /** Takes over the words too, if they are in order. */

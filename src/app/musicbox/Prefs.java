@@ -9,9 +9,9 @@ import android.text.format.DateFormat;
 final class Prefs {
     static final String ENABLED = "enabled", CLOCK = "clock", DIM = "dim", CHARGING_ONLY = "charging_only",
             HALO = "halo", TINT = "tint", TILE_ADDED = "tile_added", GUIDE_SEEN = "guide_seen", LYRICS = "lyrics",
-            HOURS24 = "hours24", MESSAGES = "messages", SAVER = "saver", LOW_SAVER = "low_saver",
+            HOURS24 = "hours24", MESSAGES = "messages", DATE = "date", SAVER = "saver", LOW_SAVER = "low_saver",
             SAVE_NOW = "save_now", OFFERED = "save_offered", COUNT = "count", // 3.17 had a switch for it
-            LIFT = "lift", AWAKE_SKIPPED = "awake_skipped", PLAIN_BAR = "plain_bar", ANIMATION = "spin"; // 3.13 only had it for the CD
+            LIFT = "lift", AWAKE_SKIPPED = "awake_skipped", INSTANT_ASKED = "instant_asked", PLAIN_BAR = "plain_bar", ANIMATION = "spin"; // 3.13 only had it for the CD
 
     private Prefs() {}
 
@@ -47,12 +47,12 @@ final class Prefs {
     }
 
     /**
-     * Extras are off until chosen; the app itself, the halo, saving when low, the animation and the count
-     * start on. So does the energy saver for whoever had Afterglow before 3.18, see {@link #begin}.
+     * Extras are off until chosen; the app itself, the halo, saving when low, the animation, the date and the
+     * count start on. So does the energy saver for whoever had Afterglow before 3.18, see {@link #begin}.
      */
     static boolean is(Context c, String key) {
         return p(c).getBoolean(key, ENABLED.equals(key) || HALO.equals(key) || SAVER.equals(key) || LOW_SAVER.equals(key)
-                || ANIMATION.equals(key) || COUNT.equals(key));
+                || ANIMATION.equals(key) || DATE.equals(key) || COUNT.equals(key));
     }
     static void set(Context c, String key, boolean on) { p(c).edit().putBoolean(key, on).apply(); }
 
@@ -132,6 +132,10 @@ final class Prefs {
     /** One of the Ui themes, for the settings screen. The box takes its colours from the cover. */
     static int theme(Context c) { return p(c).getInt("theme", Ui.WALLPAPER); }
     static void setTheme(Context c, int v) { p(c).edit().putInt("theme", v).apply(); }
+
+    /** One of the Entrance kinds. */
+    static int entrance(Context c) { return p(c).getInt("entrance", Entrance.GLOW); }
+    static void nextEntrance(Context c) { p(c).edit().putInt("entrance", (entrance(c) + 1) % Entrance.NAMES.length).apply(); }
 
     /** One of the WaveView sizes. */
     static int barSize(Context c) { return p(c).getInt("bar_size", WaveView.NORMAL); }

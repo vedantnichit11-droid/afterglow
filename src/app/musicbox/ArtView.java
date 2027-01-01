@@ -57,6 +57,11 @@ final class ArtView extends FrameLayout {
 
     private float shift, grabbed, downX, downY, startX, x, flick;
     private int way;
+    /** The furthest this touch has been from where it began, and whether it was a tap. */
+    private float far;
+    private boolean tapped;
+    private static final int SLIP_DP = 16;
+    private static final long SLIP_MS = 300;
     /** Waiting for the next song after a skip, and what has happened so far. */
     private boolean away, gone, arrived;
     private boolean turning, ignoring, again;
@@ -77,7 +82,7 @@ final class ArtView extends FrameLayout {
         touch = new GestureDetector(c, new GestureDetector.SimpleOnGestureListener() {
             @Override public boolean onDown(MotionEvent e) { return true; }
             @Override public boolean onSingleTapUp(MotionEvent e) {
-                gestures.tapped();
+                tap();
                 return true;
             }
             @Override public void onLongPress(MotionEvent e) {
@@ -133,17 +138,30 @@ final class ArtView extends FrameLayout {
             downY = e.getY();
             again = away && !turning;
             way = UNDECIDED;
-            flick = 0;
+            flick = far = 0;
+            tapped = false;
         }
+        far = Math.max(far, Math.max(Math.abs(e.getX() - downX), Math.abs(e.getY() - downY)));
         if (ignoring) {
             if (action == MotionEvent.ACTION_UP && again) skipAgain(e.getX() - downX, e.getY() - downY);
             return true;
         }
         x = e.getX();
         touch.onTouchEvent(e);
-        if (action == MotionEvent.ACTION_UP) release();
+        if (action == MotionEvent.ACTION_UP) {
+            // A quick finger slips a little. That is too far for Android's idea of a tap, but too short for anything else.
+            if (!tapped && far < SLIP_DP * d && e.getEventTime() - e.getDownTime() < SLIP_MS) tap();
+            if (!tapped) release();
+        }
         else if (action == MotionEvent.ACTION_CANCEL) slideHome();
         return true;
+    }
+
+    /** From where it is, the cover first goes home: a tap may come while it still slides. */
+    private void tap() {
+        tapped = true;
+        if (shift == 0) gestures.tapped();
+        else slide(0, Math.round(40 + 160 * Math.abs(shift / out)), Motion.SOFT, gestures::tapped);
     }
 
     /** Several songs on in a row, faster than the covers can follow. */
@@ -273,8 +291,8 @@ final class ArtView extends FrameLayout {
         int side = back ? -1 : 1;
         // One move all the way round. In two halves, the speed would change just when the edge faces the viewer.
         ValueAnimator turn = ValueAnimator.ofFloat(0, 180);
-        turn.setDuration(560);
-        turn.setInterpolator(Motion.GLIDE);
+        turn.setDuration(500);
+        turn.setInterpolator(Motion.TURN);
         boolean[] turned = {false};
         turn.addUpdateListener(t -> {
             float angle = (float) t.getAnimatedValue(), size = 1 - 0.07f * (float) Math.sin(Math.toRadians(angle));

@@ -9,6 +9,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.res.Resources;
+import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Rect;
 import android.graphics.drawable.Drawable;
@@ -36,7 +37,10 @@ import android.view.Display;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.ViewTreeObserver;
 import android.view.WindowInsets;
+import android.view.WindowInsetsAnimationControlListener;
+import android.view.WindowInsetsAnimationController;
 import android.view.WindowInsetsController;
 import android.view.WindowManager;
 import android.view.accessibility.AccessibilityManager;
@@ -85,17 +89,80 @@ public class BoxActivity extends Activity implements BoxView.Controls {
         return current != null && !current.isFinishing() && (current.drawn || drawnOrNot);
     }
 
+    /** True once the lock screen is in front, has the phone's bar, and the box's window is put away. */
+    static boolean isBehindLockScreen() {
+        return current != null && !current.barIsOurs && current.putAway;
+    }
+
     /** Lets the box turn the screen on the next time it is brought to the front. */
     static void lightUp() {
-        if (current != null) current.setTurnScreenOn(true);
+        if (current == null) return;
+        current.setTurnScreenOn(true);
+        if (isBehindLockScreen()) current.waitForBar();
     }
+
+    /**
+     * A waking phone stays dark until the window in front has drawn, for a second at most. The lock screen takes
+     * almost as long to leave, and then the bar is the box's again. So that is when the box draws.
+     */
+    private void waitForBar() {
+        awaitsBar = true;
+        askLast();
+        if (Prefs.entrance(this) != Entrance.OFF) entrance.hold(Prefs.entrance(this));
+        showOnCover();
+    }
+
+    /** Android drops the bar in the same round before a frame. Asked before that, the box would miss this frame. */
+    private void askLast() {
+        ViewTreeObserver frames = getWindow().getDecorView().getViewTreeObserver();
+        frames.removeOnPreDrawListener(barFirst);
+        frames.addOnPreDrawListener(barFirst);
+    }
+
+    /** The box comes out of the dark behind the lock screen, and is seen in front of it. */
+    private void showOnCover() {
+        if (!Cover.isBlack() || veiled) return;
+        View all = getWindow().getDecorView();
+        // Not before Android has its picture: that is what it waits for to light the screen.
+        all.getViewTreeObserver().registerFrameCommitCallback(() -> handler.post(() -> {
+            if (!Cover.isBlack() || veiled || !visible) return;
+            if (entrance.isHeld()) entrance.play(Prefs.entrance(this));
+            Cover.show(screen);
+        }));
+        all.invalidate();
+    }
+
+    private void enter() {
+        if (entrance.isHeld() && !veiled && hasWindowFocus()) entrance.play(Prefs.entrance(this));
+    }
+
+    private final ViewTreeObserver.OnPreDrawListener barFirst = new ViewTreeObserver.OnPreDrawListener() {
+        private long since;
+        @Override public boolean onPreDraw() {
+            long now = SystemClock.elapsedRealtime();
+            if (since == 0) since = now;
+            // From here on Android waits for the box itself. Any sooner, it may still count as gone.
+            if (getWindow().getDecorView().getWindowVisibility() == View.VISIBLE) Spark.out();
+            // Android has lit the screen by then anyway, and a phone that never gives the bar away still gets its box.
+            boolean late = now - since > 1_200;
+            if (!barsDropped && !late && !Cover.isUp()) return false;
+            if (late) {
+                Log.i("Afterglow", "the bar never came");
+                entrance.end();
+            }
+            since = 0;
+            awaitsBar = false;
+            getWindow().getDecorView().getViewTreeObserver().removeOnPreDrawListener(this);
+            return true;
+        }
+    };
 
     /** The same, but nothing can be seen yet. @param songs whether the next song may show it as well */
     static void lightUpBlack(boolean songs) {
         if (current == null) return;
         current.veiledSongs = songs;
         current.veil();
-        current.setTurnScreenOn(true);
+        lightUp();
     }
 
     /** Shows what is behind the black. */
@@ -168,6 +235,8 @@ public class BoxActivity extends Activity implements BoxView.Controls {
     /** The message's notification, if it goes away once opened. */
     private String openingKey;
 
+    /** Everything there is to see. */
+    private View screen;
     private BoxView box;
     private LinearLayout column;
     private ClockView clock;
@@ -178,6 +247,7 @@ public class BoxActivity extends Activity implements BoxView.Controls {
     /** How it charges, or the offer to save. */
     private TextView underBox;
     private View curtain;
+    private Entrance entrance;
     private EyelidsView eyelids;
     private SideLine sideLine;
     /** Shut by hand: a new song doesn't open them. */
@@ -187,6 +257,16 @@ public class BoxActivity extends Activity implements BoxView.Controls {
     private float pullFrom, pullAt, pullSpeed;
     private long pullTime;
     private volatile boolean drawn;
+    private boolean barsDropped;
+    /** Android is done with bringing the box in. */
+    private boolean arrived;
+    /** Whether Android says that the phone's bar is this box's. While the lock screen is in front, it is the lock screen's. */
+    private boolean barIsOurs;
+    /** While the first picture is held back for it. */
+    private boolean awaitsBar;
+    /** Until Android has heard that the box stopped, it keeps its last picture, and wouldn't wait for a new one. */
+    private boolean putAway;
+    private final Runnable isPutAway = () -> putAway = true;
     /** The chosen brightness, see Prefs.level. Kept once the finger lets go. */
     private int level;
     private final SideSlide slide = new SideSlide(Resources.getSystem().getDisplayMetrics().density, new SideSlide.Target() {
@@ -446,8 +526,11 @@ public class BoxActivity extends Activity implements BoxView.Controls {
         level = Prefs.level(this);
         setBrightness(1);
         setFrames(CALM_FRAMES);
-        setContentView(buildUi());
+        screen = buildUi();
+        setContentView(screen);
         hideBars();
+        WindowInsetsController bars = getWindow().getInsetsController();
+        if (bars != null) bars.addOnControllableInsetsChangedListener(this::barsChanged);
         getWindow().getDecorView().getViewTreeObserver().registerFrameCommitCallback(() -> drawn = true);
         // The screen was turned on again before we got here.
         if (!preview && !MediaWatcher.waiting) dismiss();
@@ -497,6 +580,8 @@ public class BoxActivity extends Activity implements BoxView.Controls {
         super.onStop();
         visible = false;
         handler.removeCallbacksAndMessages(null);
+        barsDropped = arrived = false; // both come again with the light
+        entrance.end();
         coming = null;
         setFrames(CALM_FRAMES);
         box.stopLyrics();
@@ -526,7 +611,9 @@ public class BoxActivity extends Activity implements BoxView.Controls {
 
     @Override public void onWindowFocusChanged(boolean focused) {
         super.onWindowFocusChanged(focused);
-        if (focused) hideBars();
+        if (!focused) return;
+        hideBars();
+        enter();
     }
 
     /** The first touch after going dark only brings the box back, so it can't skip a song by accident. */
@@ -534,6 +621,7 @@ public class BoxActivity extends Activity implements BoxView.Controls {
         quicken();
         snow.follow(); // it falls off what is touched
         if (e.getActionMasked() == MotionEvent.ACTION_DOWN) {
+            entrance.end();
             pulling = false;
             swallow = resting;
             opening = null; // back on the box, so the phone wasn't unlocked
@@ -543,6 +631,14 @@ public class BoxActivity extends Activity implements BoxView.Controls {
             if (resting) stir();
             return true;
         }
+        if (e.getActionMasked() == MotionEvent.ACTION_DOWN) {
+            Rect place = placeOfBox();
+            float x = e.getX() - place.left, y = e.getY() - place.top;
+            missedBy = box.missedBy(x, y);
+            if (offering && missedBy > dp(20)) missedBy = 0; // the offer to save begins there
+            nearButtons = box.isNearButtons(x, y);
+        }
+        e.offsetLocation(0, -missedBy);
         if (!pulling && e.getActionMasked() == MotionEvent.ACTION_POINTER_DOWN && e.getPointerCount() == 2 && !resting) {
             if (slide.isSliding()) slide.end();
             else cancelTouch(e);
@@ -565,13 +661,22 @@ public class BoxActivity extends Activity implements BoxView.Controls {
         cancel.recycle();
     }
 
+    /** Of the touch that is going on. */
+    private float missedBy;
+    private boolean nearButtons;
+
+    private Rect placeOfBox() {
+        Rect place = new Rect(driftX, driftY, 0, 0);
+        ((ViewGroup) getWindow().getDecorView()).offsetDescendantRectToMyCoords(box, place);
+        return place;
+    }
+
     private boolean slides(MotionEvent e) {
         View all = getWindow().getDecorView();
         boolean already = slide.isSliding();
         switch (e.getActionMasked()) {
             case MotionEvent.ACTION_DOWN -> {
-                Rect place = new Rect(driftX, driftY, 0, 0);
-                ((ViewGroup) all).offsetDescendantRectToMyCoords(box, place);
+                Rect place = placeOfBox();
                 slide.down(e, all.getHeight(), box.isFreeAt(e.getX() - place.left, e.getY() - place.top));
             }
             case MotionEvent.ACTION_MOVE -> {
@@ -685,7 +790,27 @@ public class BoxActivity extends Activity implements BoxView.Controls {
 
     private void dismiss() {
         if (!preview) MediaWatcher.boxIsNotDark();
+        if (!preview) Cover.drop();
         if (!isFinishing()) finish();
+    }
+
+    /**
+     * If the phone was unlocked just before, Android brings the box in growing, with the lock screen's wallpaper
+     * around it, although it was asked not to. So the cover waits for that as well as for the bars.
+     */
+    private void dropCover() {
+        if (!barsDropped || !arrived || !Cover.isUp()) return;
+        Cover.leave();
+        View all = getWindow().getDecorView();
+        all.getViewTreeObserver().registerFrameCommitCallback(() -> handler.post(Cover::drop));
+        all.invalidate();
+    }
+
+    @Override public void onEnterAnimationComplete() {
+        super.onEnterAnimationComplete();
+        arrived = true;
+        Log.i("Afterglow", "box arrived");
+        dropCover();
     }
 
     private void hideBars() {
@@ -693,6 +818,38 @@ public class BoxActivity extends Activity implements BoxView.Controls {
         if (c == null) return;
         c.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
         c.hide(WindowInsets.Type.systemBars());
+    }
+
+    private void barsChanged(WindowInsetsController c, int types) {
+        barIsOurs = (types & WindowInsets.Type.statusBars()) != 0;
+        Log.i("Afterglow", barIsOurs ? "the bar is ours" : "the bar is the lock screen's");
+        if (!barIsOurs) barsDropped = false;
+        dropBars(c, types);
+        if (awaitsBar) askLast();
+    }
+
+    /**
+     * Android only lets go of its bars once the screen is on, and then fades them out on top of the box.
+     * Whoever takes over that fading can end it at once.
+     */
+    private void dropBars(WindowInsetsController c, int types) {
+        int bars = types & WindowInsets.Type.systemBars();
+        if (bars == 0 || barsDropped) return;
+        WindowInsetsAnimationControlListener end = new WindowInsetsAnimationControlListener() {
+            @Override public void onReady(WindowInsetsAnimationController c, int which) { c.finish(false); }
+            @Override public void onFinished(WindowInsetsAnimationController c) {
+                barsDropped = true; // later they only come when they are swiped in
+                Log.i("Afterglow", "bars dropped");
+                dropCover();
+            }
+            /** The first time it is often too early. Android then says once more that it can be done. In here it takes no other wish. */
+            @Override public void onCancelled(WindowInsetsAnimationController all) { handler.post(BoxActivity.this::hideBars); }
+        };
+        try {
+            c.controlWindowInsetsAnimation(bars, 0, null, null, end);
+        } catch (IllegalStateException e) { // it is just doing something else with them: then they fade
+            Log.w("Afterglow", "bars not dropped", e);
+        }
     }
 
     /** On opening and on every touch: full brightness, and the timers start over. */
@@ -709,6 +866,8 @@ public class BoxActivity extends Activity implements BoxView.Controls {
             if (hurried) setTimeout(-1);
             pausedDark = false;
             if (!preview) MediaWatcher.boxIsBack();
+            enter();
+            showOnCover();
             guard();
             if (eyesShut) eyelids.moveTo(0, () -> {});
             eyesShut = false;
@@ -785,6 +944,7 @@ public class BoxActivity extends Activity implements BoxView.Controls {
         this.share = share;
         float wanted = Math.max(0.01f, Prefs.brightness(level) * share * (isSaving() ? room : 1));
         WindowManager.LayoutParams lp = getWindow().getAttributes();
+        if (!preview) Cover.setBrightness(wanted);
         if (lp.screenBrightness == wanted) return;
         lp.screenBrightness = wanted;
         getWindow().setAttributes(lp);
@@ -1105,10 +1265,21 @@ public class BoxActivity extends Activity implements BoxView.Controls {
     // ---- looks ----
 
     private View buildUi() {
-        FrameLayout root = new FrameLayout(this);
+        FrameLayout root = new FrameLayout(this) {
+            @Override protected void dispatchDraw(Canvas c) { if (!Cover.hides(this)) super.dispatchDraw(c); }
+
+            @Override protected void onWindowVisibilityChanged(int now) {
+                super.onWindowVisibilityChanged(now);
+                putAway = false;
+                handler.removeCallbacks(isPutAway);
+                // What tells Android is next in line, and takes it about 4 ms.
+                if (now != VISIBLE) handler.postDelayed(isPutAway, 8);
+            }
+        };
         root.setBackgroundColor(Color.BLACK);
+        root.setDefaultFocusHighlightEnabled(false); // with a keyboard, it would make all of the black grey
         root.setContentDescription("Close Afterglow");
-        root.setOnClickListener(v -> dismiss());
+        root.setOnClickListener(v -> { if (!nearButtons) dismiss(); });
 
         box = new BoxView(this, Prefs.style(this), Prefs.is(this, Prefs.HALO), this);
         if (Prefs.is(this, Prefs.LYRICS)) box.allowLyrics();
@@ -1173,6 +1344,8 @@ public class BoxActivity extends Activity implements BoxView.Controls {
         sideLine = new SideLine(this, (getResources().getDisplayMetrics().widthPixels - boxWidth(getResources())) / 4f);
         root.addView(snow.glass, new FrameLayout.LayoutParams(-1, -1));
         root.addView(sideLine, new FrameLayout.LayoutParams(-1, -1));
+        entrance = new Entrance(this, box, clock, icons, underBox);
+        root.addView(entrance.dark, new FrameLayout.LayoutParams(-1, -1));
         curtain = new View(this);
         curtain.setBackgroundColor(Color.BLACK);
         curtain.setVisibility(View.GONE);

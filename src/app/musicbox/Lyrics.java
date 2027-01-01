@@ -18,7 +18,13 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.CompletionService;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorCompletionService;
@@ -42,8 +48,8 @@ final class Lyrics {
     /** With fewer lines than this it looks broken. */
     private static final float LEAST_WORDED = 0.8f;
     static final String FINDING = "Finding lyrics\u2026";
-    /** Of what is saved: 2 has a time for each word. */
-    private static final int VERSION = 2;
+    /** Of what is saved: 2 has a time for each word, and for 3 the answers were compared. */
+    private static final int VERSION = 3;
 
     private static final Pattern EXTRAS = Pattern.compile(
             "\\s*[(\\[][^)\\]]*\\b(feat|ft|with|official|video|audio|lyrics?|remaster(ed)?|from)\\b[^)\\]]*[)\\]]"
@@ -55,7 +61,9 @@ final class Lyrics {
     private static final ExecutorService workers = Executors.newCachedThreadPool(r -> new Thread(r, "lyrics"));
     /** Skipping through songs asks for the last one only. */
     private static final long IN_A_ROW_MS = 900, SKIP_WAIT_MS = 300;
-    /** How long to wait for the times of the words once there is something to read. */
+    /** How long to wait for what the others say before the first answer is shown. */
+    private static final long COMPARE_WAIT_MS = 1_500;
+    /** And for that, or the times of the words, once there is something to read. */
     private static final long WORDS_WAIT_MS = 6_000;
     private static volatile int turn;
     private static volatile long askedAt;
@@ -87,13 +95,14 @@ final class Lyrics {
         File dir = new File(c.getCacheDir(), "lyrics");
         int mine = ++turn;
         workers.execute(() -> {
-            boolean[] told = {false};
+            Lyrics[] told = {null};
             Lyrics found = find(dir, song, () -> mine == turn, early -> {
-                told[0] = true;
+                told[0] = early;
                 main.post(() -> then.accept(early));
             });
             if (found == null) return;
-            if (!told[0]) main.post(() -> then.accept(found));
+            // The first ones may turn out to be of another song.
+            if (told[0] == null || alike(told[0].count(), found.count()) < SAME_SONG) main.post(() -> then.accept(found));
             else if (found.timing != null && found.timing.worded() > 0) main.post(() -> better.accept(found));
         });
     }
@@ -104,13 +113,13 @@ final class Lyrics {
         File saved = new File(dir, Integer.toHexString(song.key().hashCode()) + "-" + song.key().length() + ".json");
         try {
             JSONObject o = read(saved, song.key());
-            // Saved without the times of the words, which may be there by now.
-            boolean old = o != null && has(o, "syncedLyrics") && o.optInt("version") < VERSION;
-            if (old) early.accept(parse(o));
+            // Saved without the times of the words, which may be there by now, or without a look at the other answers.
+            boolean old = o != null && o.optInt("version") < VERSION, sure = old && o.optBoolean("compared") && has(o, "syncedLyrics");
+            if (sure) early.accept(parse(o));
             if (o == null || old) {
                 if (!mayAsk(wanted)) return null;
                 try {
-                    JSONObject found = ask(song, old ? any -> {} : any -> early.accept(parse(any)));
+                    JSONObject found = ask(song, sure ? any -> {} : any -> early.accept(parse(any)));
                     found.put("key", song.key());
                     save(saved, found);
                     o = found;
@@ -141,7 +150,7 @@ final class Lyrics {
         try {
             if (!f.exists()) return null;
             JSONObject o = new JSONObject(new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8));
-            boolean none = o.length() == 1;
+            boolean none = !has(o, "syncedLyrics") && !has(o, "plainLyrics") && !o.optBoolean("instrumental");
             if (!key.equals(o.optString("key"))) return null;
             return none && System.currentTimeMillis() - f.lastModified() > ASK_AGAIN_MS ? null : o;
         } catch (IOException | JSONException e) {
@@ -162,8 +171,9 @@ final class Lyrics {
 
     /**
      * The parts we use of the best match, or an empty object if there is none. Asks for exactly this song and searches
-     * for it at the same time, as either may be slow, or not know it.
-     * @param early gets the first lines with times, if those of the words are still to come
+     * for it at the same time, as either may be slow, or not know it. Anyone can send lyrics there, so what is filed
+     * under exactly this song is sometimes that of another one: the others have a say as well.
+     * @param early gets the first lines with times, if the rest takes long
      */
     private static JSONObject ask(Song song, Consumer<JSONObject> early) throws IOException, JSONException, InterruptedException {
         long seconds = Math.round(song.length / 1000.0);
@@ -184,7 +194,7 @@ final class Lyrics {
             left++;
         }
         Uri.Builder search = Uri.parse(SITE + "search").buildUpon().appendQueryParameter("track_name", title);
-        if (song.artist != null) search.appendQueryParameter("artist_name", song.artist.replaceAll(" - Topic$", "").split(APART)[0].trim());
+        if (song.artist != null) search.appendQueryParameter("artist_name", lead(song.artist));
         asked.submit(() -> get(search.build()));
 
         JSONObject one = null, best = new JSONObject();
@@ -192,7 +202,12 @@ final class Lyrics {
         IOException failed = null;
         boolean told = false;
         for (; left > 0; left--) {
-            Future<String> next = told ? asked.poll(WORDS_WAIT_MS, TimeUnit.MILLISECONDS) : asked.take();
+            Future<String> next = isNothing(best) && !told ? asked.take() : asked.poll(told ? WORDS_WAIT_MS : COMPARE_WAIT_MS, TimeUnit.MILLISECONDS);
+            if (next == null && !told) { // enough waiting, so this will have to do for now
+                told = true;
+                if (has(best, "syncedLyrics")) early.accept(best);
+                next = asked.poll(WORDS_WAIT_MS, TimeUnit.MILLISECONDS);
+            }
             if (next == null) break;
             try {
                 String answer = next.get();
@@ -202,34 +217,49 @@ final class Lyrics {
                 failed = e.getCause() instanceof IOException ? (IOException) e.getCause() : new IOException(e.getCause());
             }
             best = best(one, all, title, seconds);
-            if (has(best, "words")) return best.put("version", VERSION);
-            if (!told && left > 1 && has(best, "syncedLyrics")) {
-                told = true;
-                early.accept(best);
-            }
         }
+        if (all != null) best.put("compared", true);
         if (!has(best, "syncedLyrics") && !MUSIC_ONLY.matcher(title).find() && song.artist != null && seconds > 0) { // it may be known under another of its artists
             try {
                 String answer = get(Uri.parse(SITE + "search").buildUpon().appendQueryParameter("track_name", title).build());
                 JSONObject other = answer == null ? new JSONObject() : best(null, by(song.artist, new JSONArray(answer)), title, seconds);
-                if (has(other, "syncedLyrics") || best.length() == 0) best = other;
+                if (has(other, "syncedLyrics") || isNothing(best)) best = other.put("compared", true);
             } catch (IOException e) {
                 failed = e;
             }
         }
-        if (best.length() == 0 && failed != null) throw failed;
+        if (isNothing(best) && failed != null) throw failed;
         return failed != null || left > 0 ? best : best.put("version", VERSION);
     }
 
+    private static boolean isNothing(JSONObject o) { return !has(o, "syncedLyrics") && !has(o, "plainLyrics") && !o.optBoolean("instrumental"); }
+
     /** Between the names of several artists. */
     private static final String APART = ", | & |;| feat| x ";
+
+    private static String[] artists(String all) { return all.replaceAll(" - Topic$", "").split(APART); }
+
+    /** The first artist with a name to search for: some only have signs. */
+    private static String lead(String all) {
+        for (String a : artists(all)) if (plain(a).length() > 1) return a.trim();
+        return artists(all)[0].trim();
+    }
+
+    /** Whether one of them is this artist, and not only someone whose name has the same letters in it. */
+    private static boolean isBy(String artist, String names) {
+        String a = plain(artist);
+        if (a.length() < 2) return false;
+        return a.length() > 4 ? plain(names).contains(a) : (" " + spaced(names) + " ").contains(" " + spaced(artist) + " ") || plain(names).equals(a);
+    }
+
+    private static String spaced(String s) { return s.toLowerCase(Locale.ROOT).replaceAll("[^\\p{L}\\p{M}\\p{N}]+", " ").trim(); }
 
     /** Only what is by one of these. */
     private static JSONArray by(String artists, JSONArray all) throws JSONException {
         JSONArray fit = new JSONArray();
         for (int i = 0; i < all.length(); i++) {
-            for (String a : artists.replaceAll(" - Topic$", "").split(APART)) {
-                if (plain(a).length() < 2 || !sameTitle(a, all.getJSONObject(i).optString("artistName"))) continue;
+            for (String a : artists(artists)) {
+                if (!isBy(a, all.getJSONObject(i).optString("artistName"))) continue;
                 fit.put(all.getJSONObject(i));
                 break;
             }
@@ -242,25 +272,111 @@ final class Lyrics {
      * @param all what a search found, or null
      */
     private static JSONObject best(JSONObject one, JSONArray all, String title, long seconds) throws JSONException {
-        JSONObject known = null; // right, but someone else may have timed the words too
-        if (one != null) {
-            JSONObject both = withWords(one, one);
-            if (both != null) return both;
-            if (has(one, "syncedLyrics")) known = one;
-        }
-        JSONObject lines = known, plain = one != null && (has(one, "plainLyrics") || one.optBoolean("instrumental")) ? one : null;
         // Songs with words are sometimes listed as music only, so the others are asked too, unless its name says so.
-        if (plain != null && plain.optBoolean("instrumental") && MUSIC_ONLY.matcher(plain.optString("trackName")).find()) return keep(plain);
+        if (one != null && one.optBoolean("instrumental") && MUSIC_ONLY.matcher(one.optString("trackName")).find()) return keep(one);
+        List<JSONObject> same = new ArrayList<>(), close = new ArrayList<>();
         for (int i = 0; all != null && i < all.length(); i++) {
             JSONObject o = all.getJSONObject(i);
+            if (one != null && one.optLong("id", -1) == o.optLong("id", -2)) continue;
             if (seconds > 0 && Math.abs(o.optDouble("duration", 0) - seconds) > MAX_SECONDS_OFF) continue;
-            if (!sameTitle(title, o.optString("trackName"))) continue;
-            JSONObject both = withWords(known == null ? o : known, o);
+            if (isTitle(title, o.optString("trackName"))) same.add(o);
+            else if (sameTitle(title, o.optString("trackName"))) close.add(o);
+        }
+        // "Do It" is in the name of many songs, so those only count if there is nothing better.
+        boolean told = one != null && (has(one, "syncedLyrics") || has(one, "plainLyrics"));
+        List<JSONObject> fit = told || !same.isEmpty() ? same : close;
+        if (one != null) fit.add(0, one);
+        List<JSONObject> agreed = agreed(fit, told);
+        if (told && agreed.contains(one)) for (JSONObject o : close) if (alike(count(o), count(one)) >= SAME_SONG) agreed.add(o);
+
+        JSONObject known = told && agreed.contains(one) && has(one, "syncedLyrics") ? one : null, lines = known, plain = null;
+        Set<String> tried = new HashSet<>(); // the same file is often there many times
+        for (JSONObject o : agreed) {
+            boolean again = !tried.add((known == null ? o.optString("syncedLyrics") : "") + o.optString("lyricsfile"));
+            JSONObject both = again ? null : withWords(known == null ? o : known, o);
             if (both != null) return both;
             if (lines == null && has(o, "syncedLyrics")) lines = o;
-            if (plain == null && (has(o, "plainLyrics") || o.optBoolean("instrumental"))) plain = o;
+            if (plain == null && has(o, "plainLyrics")) plain = o;
         }
+        if (lines == null && plain == null) for (JSONObject o : fit) if (plain == null && o.optBoolean("instrumental")) plain = o;
         return lines != null ? keep(lines) : plain != null ? keep(plain) : new JSONObject();
+    }
+
+    /** From this share of the same words on it is the same song, sung or written a bit differently. */
+    private static final float SAME_SONG = 0.5f;
+    /** With this share of its words in a longer one, it is that song too: often only the chorus was written down. */
+    private static final float PART = 0.85f;
+    /** Two songs of one language still share this much, but a song and its translation, or its other alphabet, don't. */
+    private static final float SAME_LANGUAGE = 0.15f;
+    /** So many have to say the same against the answer for exactly this song, and this many times as many as say what it does. */
+    private static final int LEAST_AGREED = 3, TIMES_MORE = 2;
+
+    /**
+     * Those with the words that most of them have, in the language of the one that would be taken without asking around.
+     * @param first whether the first one is the answer for exactly this song, which needs more to be wrong
+     */
+    private static List<JSONObject> agreed(List<JSONObject> all, boolean first) throws JSONException {
+        List<List<JSONObject>> groups = new ArrayList<>();
+        List<Map<String, Integer>> words = new ArrayList<>();
+        for (JSONObject o : all) {
+            Map<String, Integer> w = count(o);
+            if (w.isEmpty()) continue;
+            int at = 0;
+            while (at < groups.size() && alike(words.get(at), w) < SAME_SONG && !isPart(words.get(at), w)) at++;
+            if (at == groups.size()) {
+                groups.add(new ArrayList<>());
+                words.add(w);
+            }
+            groups.get(at).add(o);
+        }
+        if (groups.isEmpty()) return new ArrayList<>();
+        int mine = 0;
+        if (!first && groups.size() > 1) {
+            JSONObject worded = null;
+            Set<String> tried = new HashSet<>();
+            for (JSONObject o : all) if (worded == null && tried.add(o.optString("lyricsfile")) && withWords(o, o) != null) worded = o;
+            for (int i = 0; worded != null && i < groups.size(); i++) if (groups.get(i).contains(worded)) mine = i;
+        }
+        int most = mine, own = groups.get(mine).size();
+        for (int i = 0; i < groups.size(); i++) {
+            int n = groups.get(i).size();
+            if (n > groups.get(most).size() && (!first || n >= LEAST_AGREED && n > TIMES_MORE * own)
+                    && alike(words.get(i), words.get(mine)) >= SAME_LANGUAGE) most = i;
+        }
+        return groups.get(most);
+    }
+
+    private static final Pattern STAMPS = Pattern.compile("[\\[<]\\d+:[\\d.:]+[]>]");
+
+    private static Map<String, Integer> count(String lyrics) {
+        Map<String, Integer> all = new HashMap<>();
+        for (String w : spaced(STAMPS.matcher(lyrics).replaceAll(" ")).split(" ")) if (!w.isEmpty()) all.merge(w, 1, Integer::sum);
+        return all;
+    }
+
+    private static Map<String, Integer> count(JSONObject o) { return count(has(o, "syncedLyrics") ? o.optString("syncedLyrics") : has(o, "plainLyrics") ? o.optString("plainLyrics") : ""); }
+
+    private Map<String, Integer> count() { return count(message != null ? "" : String.join(" ", timing != null ? timing.lines : lines)); }
+
+    /** 1 for the same words, however they are ordered, and 0 for none in common. */
+    private static float alike(Map<String, Integer> a, Map<String, Integer> b) {
+        int all = size(a) + size(b);
+        return all == 0 ? 1 : 2f * both(a, b) / all;
+    }
+
+    /** Whether one is the other with verses missing. */
+    private static boolean isPart(Map<String, Integer> a, Map<String, Integer> b) { return both(a, b) >= PART * Math.min(size(a), size(b)); }
+
+    private static int size(Map<String, Integer> a) {
+        int all = 0;
+        for (int n : a.values()) all += n;
+        return all;
+    }
+
+    private static int both(Map<String, Integer> a, Map<String, Integer> b) {
+        int both = 0;
+        for (Map.Entry<String, Integer> e : a.entrySet()) both += Math.min(e.getValue(), b.getOrDefault(e.getKey(), 0));
+        return both;
     }
 
     /** @return the words of one answer for the lines of another, or null if they don't belong together */
@@ -268,6 +384,16 @@ final class Lyrics {
         if (!words.optBoolean("hasWordSync") || !has(words, "lyricsfile") || !has(lines, "syncedLyrics")) return null;
         Timing t = Timing.of(lines.optString("syncedLyrics"), words.optString("lyricsfile"));
         return t == null || t.worded() < LEAST_WORDED ? null : keep(lines).put("words", words.optString("lyricsfile"));
+    }
+
+    /** Exactly this name, apart from what players and people add to it, as in "07 - Do It" or "Do It (feat. Someone)". */
+    private static boolean isTitle(String title, String name) {
+        String a = plain(title);
+        if (a.isEmpty()) return title.equals(name);
+        name = EXTRAS.matcher(name).replaceAll("");
+        if (a.equals(plain(name))) return true;
+        for (String part : name.split("\\s+[-\u2013|]\\s+")) if (a.equals(plain(part))) return true;
+        return a.equals(plain(name.replaceFirst("^\\d{1,3}[.\\s-]+", "")));
     }
 
     private static boolean sameTitle(String a, String b) {
