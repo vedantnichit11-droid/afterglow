@@ -54,7 +54,12 @@ public class MediaWatcher extends NotificationListenerService {
     private final Handler handler = new Handler(Looper.getMainLooper());
     private PowerManager.WakeLock cpu;
     private boolean registered, asleep;
+    /** When the screen last came on. */
+    private boolean wasLocked;
     private long screenOffAt;
+    /** When it last heard of the screen going off. The broadcast about the same time comes well within HEARD_MS. */
+    private long asleepAt;
+    private static final long HEARD_MS = 3_000;
 
     private final BroadcastReceiver screen = new BroadcastReceiver() {
         @Override public void onReceive(Context c, Intent i) {
@@ -63,8 +68,10 @@ public class MediaWatcher extends NotificationListenerService {
                 return;
             }
             checkScreen();
-            if (Intent.ACTION_USER_PRESENT.equals(i.getAction())
-                    && !getSystemService(KeyguardManager.class).isKeyguardLocked()) {
+            if (Intent.ACTION_SCREEN_OFF.equals(i.getAction())) catchUp(true);
+            KeyguardManager km = getSystemService(KeyguardManager.class);
+            // A phone without a lock screen says this each time it wakes up, for the box as well.
+            if (Intent.ACTION_USER_PRESENT.equals(i.getAction()) && !km.isKeyguardLocked() && (wasLocked || km.isKeyguardSecure())) {
                 kept = null;
                 BoxActivity.unlocked();
             }
@@ -73,10 +80,31 @@ public class MediaWatcher extends NotificationListenerService {
 
     /** Hears about the screen going dark well before the screen-off broadcast arrives. */
     private final DisplayManager.DisplayListener display = new DisplayManager.DisplayListener() {
-        @Override public void onDisplayChanged(int id) { if (id == Display.DEFAULT_DISPLAY) checkScreen(); }
+        @Override public void onDisplayChanged(int id) {
+            if (id != Display.DEFAULT_DISPLAY) return;
+            checkScreen();
+            catchUp(false);
+        }
         @Override public void onDisplayAdded(int id) {}
         @Override public void onDisplayRemoved(int id) {}
     };
+
+    /**
+     * Some phones put the app to sleep as well. It then hears of the screen coming on only when that is off again, and this
+     * time would look like the one before. Only if it went off just now: nothing may light up long after that, in a pocket.
+     * @param off whether Android says that it went off, not only that something about the screen has changed
+     */
+    private void catchUp(boolean off) {
+        if (!asleep || waiting || SystemClock.elapsedRealtime() - asleepAt < HEARD_MS) return;
+        KeyguardManager km = getSystemService(KeyguardManager.class);
+        // Not yet locked: a message can light a locked screen as well, and that is no reason to open.
+        boolean justNow = km.isKeyguardSecure() && !km.isKeyguardLocked() && (off
+                || getSystemService(DisplayManager.class).getDisplay(Display.DEFAULT_DISPLAY).getState() == Display.STATE_ON);
+        if (!justNow) return;
+        Log.i(TAG, "missed the screen coming on");
+        asleepAt = SystemClock.elapsedRealtime();
+        onScreenOff();
+    }
 
     /** Runs once each time the phone goes to sleep or wakes, whichever signal comes first. */
     private void checkScreen() {
@@ -84,8 +112,10 @@ public class MediaWatcher extends NotificationListenerService {
         if (nowAsleep == asleep) return;
         asleep = nowAsleep;
         if (nowAsleep) {
+            asleepAt = SystemClock.elapsedRealtime();
             onScreenOff();
         } else {
+            wasLocked = getSystemService(KeyguardManager.class).isKeyguardLocked();
             stopAwaitingSong();
             if (dawning) return; // still black, and still waiting to be picked up
             stopAwaitingLift();
@@ -93,6 +123,7 @@ public class MediaWatcher extends NotificationListenerService {
             // Someone turned the screen on before the box was lit: leave them alone.
             stopWaiting();
             BoxActivity.close();
+            Cover.drop();
         }
     }
 
@@ -103,17 +134,22 @@ public class MediaWatcher extends NotificationListenerService {
             // Lighting up before the lock kicks in would leave the phone unlocked behind the box.
             boolean locked = km.isKeyguardLocked() || !km.isKeyguardSecure();
             long waited = SystemClock.elapsedRealtime() - screenOffAt;
-            if (locked && BoxActivity.isReady(waited > 600)) {
+            if (locked && (isLockScreenThere() || waited > 1_500) && BoxActivity.isReady(waited > 600)) {
+                // First of all: woken while it is still locking, the lock screen leaves in half the time.
+                boolean struck = BoxActivity.isBehindLockScreen();
+                if (struck) Spark.strike(MediaWatcher.this);
                 Log.i(TAG, "lighting screen");
+                Cover.lit();
                 stopWaiting();
                 BoxActivity.lightUp();
-                openBox();
+                if (!struck) openBox();
             } else if (waited < LOCK_WAIT_MS) {
-                handler.postDelayed(this, waited < 1_000 ? 20 : 150);
+                handler.postDelayed(this, waited < 1_500 ? 8 : 150);
             } else {
                 Log.i(TAG, "phone did not lock in time, box not shown");
                 stopWaiting();
                 BoxActivity.close();
+                Cover.drop();
                 if (asleep) awaitLift();
             }
         }
@@ -228,7 +264,7 @@ public class MediaWatcher extends NotificationListenerService {
     private final Runnable dawn = new Runnable() {
         @Override public void run() {
             if (!preparing || !asleep) return;
-            if (!BoxActivity.isReady(false) || lift.isCovered()) {
+            if (!BoxActivity.isReady(false) || !isLockScreenThere() || lift.isCovered()) {
                 handler.postDelayed(this, 10);
                 return;
             }
@@ -238,8 +274,10 @@ public class MediaWatcher extends NotificationListenerService {
             dawning = true;
             dawnedAt = SystemClock.elapsedRealtime();
             handler.postDelayed(noDawn, 3_000);
+            Cover.up();
+            Cover.lit();
             BoxActivity.lightUpBlack(awaited != null);
-            openBox();
+            light();
         }
     };
 
@@ -328,6 +366,7 @@ public class MediaWatcher extends NotificationListenerService {
         cpu.acquire(LOCK_WAIT_MS + 2_000);
         stopAwaitingSong();
         stopAwaitingLift();
+        Cover.up();
         // Open the box while the screen is dark, so the lock screen never shows before it.
         Log.i(TAG, ready ? "box is prepared" : "opening box");
         if (!ready) openBox();
@@ -426,6 +465,16 @@ public class MediaWatcher extends NotificationListenerService {
         }, 1_000);
     }
 
+    /** Lit before it is, it would come up in front of the box. True as well if there is none. */
+    private boolean isLockScreenThere() {
+        return !getSystemService(KeyguardManager.class).isKeyguardLocked() || BoxActivity.isBehindLockScreen();
+    }
+
+    private void light() {
+        if (BoxActivity.isBehindLockScreen()) Spark.strike(this);
+        else openBox();
+    }
+
     private void openBox() {
         startActivity(new Intent(this, BoxActivity.class)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_NO_ANIMATION));
@@ -497,6 +546,7 @@ public class MediaWatcher extends NotificationListenerService {
     private void shutDown() {
         if (registered) {
             stopWaiting();
+            Cover.drop();
             endDawn();
             stopAwaitingSong();
             stopAwaitingLift();

@@ -66,12 +66,13 @@ final class Glow {
         if (f == 1) before = null;
     }
 
-    void draw(Canvas canvas, float middleX, float middleY) {
+    /** @param share how much of it */
+    void draw(Canvas canvas, float middleX, float middleY, float share) {
         if (now == null || !canvas.isHardwareAccelerated()) return;
         canvas.save();
         canvas.translate(middleX - halfWidth, middleY - halfHeight);
-        if (before != null) before.draw(canvas, 1 - mix);
-        now.draw(canvas, mix);
+        if (before != null) before.draw(canvas, (1 - mix) * share);
+        now.draw(canvas, mix * share);
         canvas.restore();
     }
 

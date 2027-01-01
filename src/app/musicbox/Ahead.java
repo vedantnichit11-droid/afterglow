@@ -29,6 +29,7 @@ final class Ahead {
 
     /** Only from what is given to {@link #run}. */
     static void make(Supplier<?> make, Object... what) {
+        if (made.containsKey(List.of(what))) return;
         Object o = make.get();
         if (o instanceof Bitmap) ((Bitmap) o).prepareToDraw(); // it goes to the graphics chip in advance as well
         made.put(List.of(what), o);

@@ -7,7 +7,7 @@
 <p align="center">
 <a href="https://github.com/vedantnichit11-droid/afterglow/releases/latest"><img src="https://img.shields.io/github/v/release/vedantnichit11-droid/afterglow?label=download&color=f2486b" alt="Latest release"></a>
 <img src="https://img.shields.io/badge/Android-13%20or%20newer-ff7a59" alt="Android 13 or newer">
-<img src="https://img.shields.io/badge/size-under%20400%20KB-ffc46b" alt="Under 400 KB">
+<img src="https://img.shields.io/badge/size-about%20400%20KB-ffc46b" alt="About 400 KB">
 </p>
 
 <p align="center"><img src="docs/afterglow.png" alt="Four phones showing Afterglow: a rounded cover with the Numerals clock in warm orange, a blue spinning CD, a cover behind thick glass with a waveform below it, and a CD case with a Christmas hat, snow and frost around it. The last three have the Slender clock"></p>
@@ -44,10 +44,11 @@ It works with any music app that shows the usual Android media controls. Open Af
 |---|---|
 | Notification access | To see which song is playing and control it |
 | Appear on top (display over other apps) | To open by itself when the screen turns off |
-| Stay awake (unrestricted battery use) | Optional, for **Lift to show**. Without it, some phones put Afterglow to sleep after a few minutes |
+| Stay awake (unrestricted battery use) | Recommended. Without it, some phones put Afterglow to sleep, and it no longer opens when the screen turns off or you pick up the phone |
+| Accessibility | Only if you turn on **Instant open**. It covers the lock screen while Afterglow opens. It never reads your screen |
 | Install unknown apps | Only if you update from inside the app. It asks the first time |
 
-If Android says the notification setting is restricted, open **Settings → Apps → Afterglow**, tap **⋮** and choose **Allow restricted settings**.
+If Android says a setting is restricted, open **Settings → Apps → Afterglow**, tap **⋮** and choose **Allow restricted settings**. That's only there once you've tried to turn the permission on. The app shows you the way, too.
 
 ## Update
 
@@ -81,9 +82,11 @@ Open Afterglow. It has four tabs, and most changes show in the preview at the to
   - **CD case** stays where it is when you swipe. Only the disc slides out, and the next one slides in. Its shiny lid mirrors a window, which moves along with the disc.
   - **Every song has its own light.** The rainbow on a CD falls differently each time.
   - **CDs have a past.** Scratches show where the light falls on them, the booklet sits a little crooked, and the print isn't quite centred. Each album has its own marks and keeps them.
-- **Clock:** eight clocks or none, and small icons for new messages, never what they say.
+- **Clock:** eight clocks or none, with or without the date, and small icons for new messages, never what they say.
 - **Controls:** the progress bar and its size (Slim, Normal or Bold), the song times (Time left, Full length or Hidden), and the buttons.
-- **Settings:** brightness, battery (**Auto off**, **Energy saver**), the app's theme, Lift to show, updates, and a quick button to turn Afterglow on and off next to Wi-Fi and the torch.
+- **Settings:** brightness, battery (**Auto off**, **Energy saver**), the app's theme, Lift to show, the **Opening** animation (Glow, Light, Turn or none), **Instant open**, updates, and a quick button to turn Afterglow on and off next to Wi-Fi and the torch.
+
+**Instant open** is for when you still see your lock screen for a moment before your music. It covers the lock screen while Afterglow opens, which is also faster. The app asks once whether you want it, and shows you how to turn it on. Until then it's off, because it needs accessibility access, and Android will warn you about that. Some bank apps don't open while it's on. Tap it again to turn it off.
 
 And play a Christmas song some time. Just try it.
 
@@ -107,7 +110,7 @@ When the battery runs low, Afterglow helps:
 - **Under 30%,** a line below your music offers to save. Tap it, and each song shows for 20 seconds until you charge.
 - **Under 10%,** it saves by itself. You can turn that off with **Settings → Save when low**.
 
-If Lift to show stops working after a while, your phone is putting Afterglow to sleep. Allow **Stay awake** in Afterglow's Settings. That's the same as the phone's own **Settings → Apps → Afterglow → Battery → Unrestricted**.
+If Afterglow sometimes doesn't open, or Lift to show stops working after a while, your phone is putting Afterglow to sleep. Allow **Stay awake** in Afterglow's Settings. That's the same as the phone's own **Settings → Apps → Afterglow → Battery → Unrestricted**.
 
 ## Privacy
 
@@ -116,6 +119,7 @@ If Lift to show stops working after a while, your phone is putting Afterglow to 
   - **Updates,** at most once a day by itself, or when you ask. It asks GitHub for the newest version and sends nothing about you or your music.
   - **An anonymous count** of how many people use Afterglow, at most every 10 minutes while your music shows. It sends the app's version and whether it's the first time that day. No ID, no name, no song. Only totals are kept, on Cloudflare.
 - Afterglow never reads what your notifications say.
+- **Instant open** uses accessibility access only to draw above the lock screen. It doesn't ask Android to see what's on your screen, and it gets no events from other apps.
 
 ## Build it yourself
 

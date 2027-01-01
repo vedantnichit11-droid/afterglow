@@ -73,6 +73,19 @@ final class HeroView extends ViewGroup implements BoxView.Controls {
 
     void demo() { box.demo(); }
 
+    private Entrance entrance;
+
+    /** Comes out of the dark as the box will. */
+    void enter() {
+        if (entrance != null) {
+            entrance.end();
+            removeView(entrance.dark);
+        }
+        entrance = new Entrance(getContext(), box, clock, icons);
+        addPicture(entrance.dark, -1);
+        entrance.play(Prefs.entrance(getContext()));
+    }
+
     void rebuildClock() {
         Context c = getContext();
         if (clock != null) removeView(clock);
@@ -147,6 +160,7 @@ final class HeroView extends ViewGroup implements BoxView.Controls {
             v.setScaleX(v == box ? scale : scale * fit);
             v.setScaleY(v == box ? scale : scale * fit);
         }
+        if (entrance != null) entrance.dark.measure(MeasureSpec.makeMeasureSpec(Math.round(screen * scale), MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(height, MeasureSpec.EXACTLY));
         if (icons == null) return;
         icons.measure(MeasureSpec.makeMeasureSpec(screen, MeasureSpec.EXACTLY), free);
         icons.setPivotX(screen / 2f);
@@ -168,6 +182,7 @@ final class HeroView extends ViewGroup implements BoxView.Controls {
         box.layout(mid - half, bottom - box.getMeasuredHeight(), mid + half, bottom);
         half = clock.getMeasuredWidth() / 2;
         clock.layout(mid - half, dp(TOP_DP), mid + half, dp(TOP_DP) + clock.getMeasuredHeight());
+        if (entrance != null) entrance.dark.layout(mid - entrance.dark.getMeasuredWidth() / 2, 0, mid + entrance.dark.getMeasuredWidth() / 2 + 1, getHeight());
         if (icons != null) icons.layout(mid - half, dp(TOP_DP), mid + half, dp(TOP_DP) + icons.getMeasuredHeight());
     }
 

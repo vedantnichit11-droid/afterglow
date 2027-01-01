@@ -2,6 +2,8 @@ package app.musicbox;
 
 import android.content.Context;
 import android.content.res.Configuration;
+import android.os.Build;
+import android.view.Window;
 
 import palettes.TonalPalette;
 
@@ -45,5 +47,13 @@ final class Ui {
         on = n.tone(dark ? 90 : 10);
         quiet = v.tone(dark ? 80 : 30);
         outline = v.tone(dark ? 60 : 50);
+    }
+
+    /** The bars at the top and bottom, in the page's colour. From Android 15 on they are see-through by themselves. */
+    @SuppressWarnings("deprecation")
+    void colorBars(Window w) {
+        if (Build.VERSION.SDK_INT >= 35) return;
+        w.setStatusBarColor(surface);
+        w.setNavigationBarColor(surface);
     }
 }

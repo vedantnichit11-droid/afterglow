@@ -17,6 +17,7 @@ import android.view.View;
 import android.view.ViewOutlineProvider;
 import android.view.animation.AnimationUtils;
 
+import java.util.ArrayList;
 import java.util.List;
 
 /**
@@ -279,7 +280,7 @@ final class CoverView extends View {
         if (getWidth() == 0) return;
         removeCallbacks(prepareBack);
         if (back) prepareBack();
-        else if (turnable) postDelayed(prepareBack, 2_000); // once the new song has arrived
+        else if (turnable && (shiny == null || shinyWear != wear)) planBack();
         if (now == null || shape == CoverArt.ROUND) return;
         if (animated && CoverArt.isDisc(shape)) {
             removeCallbacks(prepareLight);
@@ -478,6 +479,8 @@ final class CoverView extends View {
     private int card;
     private Bitmap shiny, shinyBefore;
     private final Runnable prepareBack = this::prepareBack;
+    /** The song whose other side is being made. */
+    private Integer planned;
     private int shinyWear, shinyBeforeWear;
 
     /** With these, a disc comes out from behind the lyrics too. A case has its own back, a CD hides behind a card. */
@@ -502,6 +505,25 @@ final class CoverView extends View {
         shiny(wear);
         if (jewel != null) jewel.prepareBehind(getWidth(), wear);
         if (mirrorShine == null) mirrorShine = CoverArt.mirrorShine(getWidth(), flare);
+    }
+
+    /** The other side, beside everything else, so that a tap doesn't have to wait for it. */
+    private void planBack() {
+        if (planned != null && planned == wear) return;
+        planned = wear;
+        int w = getWidth(), size = Math.round(w * DISC), wear = this.wear, flare = this.flare;
+        List<Runnable> steps = new ArrayList<>();
+        steps.add(() -> Ahead.make(() -> CoverArt.back(size, wear), "back", wear, size));
+        if (jewel != null) steps.add(() -> Ahead.make(() -> Wear.lid(wear ^ 0x5A5A, w), "lid", wear ^ 0x5A5A, w));
+        steps.add(() -> CoverArt.mirrorShine(w, flare)); // keeps it itself
+        Ahead.soon(() -> {
+            for (Runnable r : steps) r.run();
+            post(() -> {
+                if (this.wear != wear) return; // another song came meanwhile, and plans its own
+                planned = null;
+                prepareBack();
+            });
+        });
     }
 
     void setCard(int color) {

@@ -26,6 +26,12 @@
             android:screenOrientation="portrait"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|uiMode|keyboardHidden" />
 
+        <!-- Asks for the light in place of the box, see there -->
+        <activity android:name=".Spark" android:exported="false"
+            android:theme="@style/Nothing" android:taskAffinity=""
+            android:excludeFromRecents="true" android:noHistory="true"
+            android:showWhenLocked="true" android:turnScreenOn="true" />
+
         <!-- Hears from Android how an update went -->
         <receiver android:name=".Updater$Answers" android:exported="false">
             <intent-filter>

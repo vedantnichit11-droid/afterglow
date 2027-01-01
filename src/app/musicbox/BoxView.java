@@ -79,8 +79,8 @@ final class BoxView extends LinearLayout {
     private static final float MOST_LIGHT = 0.3f;
     private float shade = 1;
     private boolean slow, snowing, halo, playing, stateShown, shaded, calm, flipped, turnable;
-    /** Buttons hidden; a finger is down; this touch brought the buttons back; it must do nothing else. */
-    private boolean quiet, touched, woke, swallow;
+    /** Buttons hidden; a finger is down; this touch only brings the buttons back. */
+    private boolean quiet, touched, swallow;
 
     BoxView(Context c, int style, boolean halo, Controls controls) {
         super(c);
@@ -115,7 +115,7 @@ final class BoxView extends LinearLayout {
         lyrics = new LyricsView(c, Prefs.cover(c), dp(32));
         lyrics.setVisibility(INVISIBLE);
         art = new ArtView(c, big, discWay(), new ArtView.Gestures() {
-            @Override public void tapped() { if (turnable && !woke) flip(); }
+            @Override public void tapped() { if (turnable) flip(); }
             @Override public boolean held() { return controls.openPlayer(); }
             @Override public void swiped(boolean toNext) {
                 if (toNext) controls.next();
@@ -286,18 +286,41 @@ final class BoxView extends LinearLayout {
 
     static void fade(View v, boolean in) { v.animate().alpha(in ? 1 : 0).setDuration(in ? 180 : 600); }
 
-    /** A touch on something hidden only brings it back. */
+    /** A touch on something hidden only brings it back. But who aims at the pause button or the cover means it. */
     @Override public boolean dispatchTouchEvent(MotionEvent e) {
         int action = e.getActionMasked();
         if (action == MotionEvent.ACTION_DOWN) {
             touched = true;
-            woke = quiet;
-            swallow = quiet && !isOn(art, e) && !isOn(line, e) && !(isOn(play, e) && !playing);
+            swallow = quiet && !isOn(art, e) && !isOn(line, e) && !isOn(play, e)
+                    && !(isSeen(prev) && (isOn(prev, e) || isOn(next, e))); // they take a moment to fade
             setQuiet(false);
         } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
             touched = false;
         }
         return swallow || super.dispatchTouchEvent(e);
+    }
+
+    private static boolean isSeen(View v) { return v.getAlpha() > 0.4f; }
+
+    /** Fingers land a little lower than they aim. Below the buttons is the outside, which closes the box. */
+    private static final int MISSED_DP = 20, NEAR_DP = 40;
+
+    /** How far below its row a touch is that was surely meant for a button, or less than 0 above it, where the scallop reaches. */
+    float missedBy(float x, float y) {
+        Rect row = placeOf(prev);
+        for (View v : new View[]{prev, play, next}) {
+            Rect r = placeOf(v);
+            if (x < r.left || x >= r.right) continue;
+            if (y >= row.bottom && y < r.bottom + dp(MISSED_DP)) return y - row.bottom + dp(4);
+            if (y >= r.top && y < row.top) return y - row.top - dp(4);
+        }
+        return 0;
+    }
+
+    /** Too close to the buttons to be meant for the outside. */
+    boolean isNearButtons(float x, float y) {
+        Rect r = placeOf(play);
+        return y >= r.top && y < r.bottom + dp(NEAR_DP) && x >= -dp(MISSED_DP) && x < getWidth() + dp(MISSED_DP);
     }
 
     private boolean isOn(View v, MotionEvent e) { return placeOf(v).contains((int) e.getX(), (int) e.getY()); }
@@ -573,13 +596,47 @@ final class BoxView extends LinearLayout {
         invalidate();
     }
 
+    /** How much of the halo is there, see enter. */
+    private float glowing = 1;
+
+    /** The cover's light. */
+    int light() { return scheme == null ? 0xFFFFFFFF : scheme.bright; }
+
+    /**
+     * Comes out of the dark: first the halo, then the cover, and then the rest from top to bottom.
+     * @param kind one of the Entrance kinds @param ms since it began, far more than it takes for all of it
+     */
+    void enter(int kind, float ms) {
+        boolean each = kind == Entrance.GLOW || kind == Entrance.TURN, big = style == COVER;
+        glowing = each ? Entrance.part(ms, 20, 330) : 1;
+        float come = kind == Entrance.LIGHT ? Entrance.part(ms, 30, 320) : each ? Entrance.part(ms, 0, 320) : 1;
+        float size = kind == Entrance.LIGHT ? 0.95f + 0.05f * come : each ? 0.86f + 0.14f * come : 1;
+        // The cover itself isn't faded, or its coloured shadow would be cut off: the dark over it goes away instead.
+        if (big) { // a card is as large as the settings' small picture of it says
+            art.setScaleX(size);
+            art.setScaleY(size);
+            art.setRotationY(kind == Entrance.TURN ? -88 * (1 - Motion.SPRING.getInterpolation(Math.min(1, ms / 350))) : 0);
+            View[] rest = {names, line, (View) played.getParent(), (View) play.getParent()};
+            for (int i = 0; i < rest.length; i++) {
+                float in = each ? Entrance.part(ms, 40 + 25 * i, 230) : 1;
+                rest[i].setAlpha(in);
+                rest[i].setTranslationY(dp(12) * (1 - in));
+            }
+        }
+        invalidate();
+    }
+
     /** The halo goes under everything, and past this view's edges. */
     @Override public void draw(Canvas canvas) {
-        if (halo) {
-            if (style == COVER) glow.draw(canvas, getWidth() / 2f, top.getTop() + art.getTop() + art.getHeight() / 2f);
-            else glow.draw(canvas, getWidth() / 2f, getHeight() / 2f);
-        }
+        drawHalo(canvas);
         super.draw(canvas);
+    }
+
+    void drawHalo(Canvas canvas) {
+        if (halo && glowing > 0) {
+            float x = getWidth() / 2f, y = style == COVER ? top.getTop() + art.getTop() + art.getHeight() / 2f : getHeight() / 2f;
+            glow.draw(canvas, x, y, glowing);
+        }
     }
 
     private TextView text(int sp, int weight) {

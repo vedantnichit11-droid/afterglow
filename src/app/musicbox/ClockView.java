@@ -52,15 +52,16 @@ final class ClockView extends LinearLayout {
     };
 
     /** @param small leaves room for the big album cover below */
-    ClockView(Context c, int face, boolean small) { this(c, face, small ? SMALL[face] : 1, true); }
+    ClockView(Context c, int face, boolean small) { this(c, face, small ? SMALL[face] : 1, false); }
 
     static ClockView sample(Context c, int face) {
-        ClockView v = new ClockView(c, face, TINY[face], false);
+        ClockView v = new ClockView(c, face, TINY[face], true);
         v.setGravity(Gravity.CENTER);
         return v;
     }
 
-    private ClockView(Context c, int face, float scale, boolean withDate) {
+    /** @param sample only the time, to choose from */
+    private ClockView(Context c, int face, float scale, boolean sample) {
         super(c);
         setOrientation(VERTICAL);
         hours24 = Prefs.hours24(c);
@@ -95,7 +96,7 @@ final class ClockView extends LinearLayout {
                 dateGap = 2;
                 break;
             case ONE_BIT:
-                dots = new Dots(c, Math.max(1, Math.round(3.4f * unit)), !withDate);
+                dots = new Dots(c, Math.max(1, Math.round(3.4f * unit)), sample);
                 LayoutParams size = new LayoutParams(Dots.WIDE * dots.cell, Dots.TALL * dots.cell);
                 size.gravity = Gravity.CENTER_HORIZONTAL;
                 size.topMargin = Math.round(18 * unit);
@@ -109,7 +110,7 @@ final class ClockView extends LinearLayout {
                 for (TextView t : texts) t.setFontFeatureSettings("tnum"); // lines the digits up
                 dateGap = 0; // this font brings its own
         }
-        if (withDate) {
+        if (!sample && Prefs.is(c, Prefs.DATE)) {
             date = new TextClock(c);
             date.setFormat12Hour("EEEE, d MMMM");
             date.setFormat24Hour("EEEE, d MMMM");
