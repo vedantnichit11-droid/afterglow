@@ -5,9 +5,10 @@
 <p align="center"><b>Your music, on a black screen, when your phone goes to sleep.</b><br>Play a song, press the power button, and the album cover, a clock and the controls stay softly lit.</p>
 
 <p align="center">
-<a href="https://github.com/vedantnichit11-droid/afterglow/releases/latest"><img src="https://img.shields.io/github/v/release/vedantnichit11-droid/afterglow?label=download&color=f2486b" alt="Latest release"></a>
-<img src="https://img.shields.io/badge/Android-13%20or%20newer-ff7a59" alt="Android 13 or newer">
-<img src="https://img.shields.io/badge/size-about%20400%20KB-ffc46b" alt="About 400 KB">
+<a href="https://github.com/vedantnichit11-droid/afterglow/releases/latest"><img src="https://img.shields.io/github/v/release/vedantnichit11-droid/afterglow?label=download&color=f2486b&style=for-the-badge&labelColor=0d1117" alt="Latest release"></a>
+<a href="LICENSE"><img src="https://img.shields.io/badge/licence-GPL--3.0-c86bff?style=for-the-badge&labelColor=0d1117" alt="Licence: GPL-3.0"></a>
+<img src="https://img.shields.io/badge/Android-13%20or%20newer-ff7a59?style=for-the-badge&labelColor=0d1117" alt="Android 13 or newer">
+<img src="https://img.shields.io/badge/size-about%20400%20KB-ffc46b?style=for-the-badge&labelColor=0d1117" alt="About 400 KB">
 </p>
 
 <p align="center"><img src="docs/afterglow.png" alt="Four phones showing Afterglow: a rounded cover with the Numerals clock in warm orange, a blue spinning CD, a cover behind thick glass with a waveform below it, and a CD case with a Christmas hat, snow and frost around it. The last three have the Slender clock"></p>
@@ -149,6 +150,10 @@ The first build makes a debug key for you. A copy you build yourself installs ne
 - [Material Color Utilities](https://github.com/material-foundation/material-color-utilities) by Google, under the Apache License 2.0 (`src/hct`, `src/palettes`, `src/utils`).
 - Lyrics from [LRCLIB](https://lrclib.net).
 
-The licence texts are in [`assets`](assets) and in the app under **Settings → Open source licences**.
+Their licence texts are in [`assets`](assets) and in the app under **Settings → Open source licences**.
 
-© 2026 vedantnichit11-droid. The code is here to read and to build for yourself. Please ask before publishing or reusing it.
+## Licence
+
+© 2026 vedantnichit11-droid. Afterglow is open source under the [GNU General Public License v3.0](LICENSE). You can use it, change it and share it. If you share your own version, its code has to be open under the same licence.
+
+The fonts and Google's colour code keep their own licences, listed under [Credits](#credits). Please give your own version a different name and icon.
